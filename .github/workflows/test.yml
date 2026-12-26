@@ -16,3 +16,4 @@ jobs:
           version: "0.13.9"
       - run: make setup && make migrate seed dev lint test generate
       - run: git diff --exit-code -- apps/web/src/schema.ts
+      - run: .venv/bin/python -m packages.runner.check fixed

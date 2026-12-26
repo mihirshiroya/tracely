@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "./main";
 type Result = {
+  gate: { decision: string; reason: string; regressions?: number[] };
   id: string;
   candidate: string;
   scores: Record<string, number>;
@@ -40,6 +41,11 @@ export function Compare({ id }: { id: string }) {
       {error && <p role="alert">{error}</p>}
       {result && (
         <>
+          <h3 role="status">Gate · {result.gate.decision}</h3>
+          <p>
+            {result.gate.reason} · Regressions{" "}
+            {result.gate.regressions?.join(", ") || "none"}
+          </p>
           <p>
             Baseline {result.scores.baseline}/120 · {result.candidate}{" "}
             {result.scores[result.candidate]}/120
