@@ -1,9 +1,50 @@
-import os
+import random
 import time
 
 import psycopg
+from psycopg.types.json import Jsonb
 
-while True:
-    with psycopg.connect(os.environ["APP_URL"]) as db:
-        db.execute("select 1 from demo limit 1")
-    time.sleep(5)
+from apps.api.access import connect, scoped
+
+
+def process(project):
+    with scoped(project) as db:
+        job = db.execute("""update jobs set lease=gen_random_uuid(), due=now()+interval '30 seconds', attempts=attempts+1
+        where batch=(select batch from jobs where body is not null and due<=now() and attempts<5 order by due for update skip locked limit 1)
+        returning batch,lease""").fetchone()
+    if not job:
+        return False
+    with scoped(project) as db:
+        row = db.execute(
+            "select body from jobs where batch=%s and lease=%s and due>now() for update",
+            job,
+        ).fetchone()
+        if not row:
+            return False
+        for event in sorted(row[0], key=lambda x: (x["trace"], x["id"])):
+            db.execute(
+                """insert into spans(trace,id,revision,data) values(%s,%s,%s,%s)
+            on conflict(project_id,trace,id) do update set revision=excluded.revision,data=excluded.data
+            where spans.revision<excluded.revision and (spans.data->>'status'='running' or excluded.data->>'status'<>'running')""",
+                (event["trace"], event["id"], event["revision"], Jsonb(event)),
+            )
+        db.execute(
+            "update jobs set body=null,lease=null where batch=%s and lease=%s", job
+        )
+    return True
+
+
+if __name__ == "__main__":
+    while True:
+        try:
+            with connect() as db:
+                projects = db.execute("select id from projects").fetchall()
+            for (project,) in projects:
+                process(project)
+                with scoped(project) as db:
+                    db.execute(
+                        "delete from jobs where body is null and created<now()-interval '48 hours'"
+                    )
+            time.sleep(0.5)
+        except psycopg.Error:
+            time.sleep(random.uniform(1, 3))

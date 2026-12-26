@@ -43,3 +43,18 @@ def test_ingest():
         assert "canary" not in str(
             db.execute("select body from jobs where batch=%s", (uid,)).fetchall()
         )
+
+
+def test_worker():
+    from apps.worker.__main__ import process
+
+    uid = submit()
+    while process("demo"):
+        pass
+    with scoped("demo") as db:
+        assert db.execute(
+            "select count(*) from spans where trace=%s", (uid,)
+        ).fetchone() == (1,)
+        assert db.execute(
+            "select body from jobs where batch=%s", (uid,)
+        ).fetchone() == (None,)
