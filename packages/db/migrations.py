@@ -20,7 +20,7 @@ def migrate(db):
         ).fetchone():
             db.execute(file.read_text())
     for (table,) in db.execute(
-        "select table_name from information_schema.columns where table_schema='public' and column_name='project_id' and table_name not in ('keys','memberships')"
+        "select table_name from information_schema.columns where table_schema='public' and column_name='project_id'"
     ).fetchall():
         ident = sql.Identifier(table)
         if not db.execute(

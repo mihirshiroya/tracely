@@ -35,3 +35,16 @@ def test_isolation():
         )
     with scoped("other") as db:
         assert not db.execute("select * from audit where actor='test'").fetchall()
+
+
+def test_control_plane_isolation():
+    from apps.api.access import connect
+
+    with connect() as db:
+        assert not db.execute("select * from memberships").fetchall()
+        assert not db.execute("select * from keys").fetchall()
+    with scoped("demo") as db:
+        assert len(db.execute("select * from memberships").fetchall()) == 4
+    with scoped("other") as db:
+        assert not db.execute("select * from memberships").fetchall()
+        assert not db.execute("select * from keys").fetchall()

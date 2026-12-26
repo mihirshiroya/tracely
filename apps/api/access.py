@@ -69,7 +69,7 @@ def authorize(request, project, minimum="viewer"):
     origin(request)
     with connect() as db:
         row = db.execute(
-            "select subject,role from sessions join memberships using(subject) where token=%s and expires>now() and project_id=%s",
+            "select * from authorized_member(%s,%s)",
             (digest(request.cookies.get("sid", "")), project),
         ).fetchone()
         if not row:
@@ -86,7 +86,7 @@ def sign(key):
 def resolve(key):
     with connect() as db:
         row = db.execute(
-            "select digest,project_id from keys where prefix=%s and scope='ingest' and not revoked and expires>now()",
+            "select * from active_ingest(%s)",
             (key.partition(".")[0],),
         ).fetchone()
         if not row or not hmac.compare_digest(sign(key), row[0]):
