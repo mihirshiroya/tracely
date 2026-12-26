@@ -6,6 +6,7 @@ requires-python = "==3.12.*"
 members = [
     "tracely",
     "tracely-domain",
+    "tracely-sdk",
 ]
 
 [[package]]
@@ -695,6 +696,7 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "tracely-sdk" },
 ]
 
 [package.metadata]
@@ -716,12 +718,24 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "tracely-sdk", editable = "packages/sdk-python" },
 ]
 
 [[package]]
 name = "tracely-domain"
 version = "0.1.0"
 source = { editable = "packages/domain" }
+
+[[package]]
+name = "tracely-sdk"
+version = "0.1.0"
+source = { editable = "packages/sdk-python" }
+dependencies = [
+    { name = "httpx" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "httpx" }]
 
 [[package]]
 name = "truststore"

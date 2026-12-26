@@ -14,13 +14,15 @@ dependencies=[
 ]
 
 [tool.uv.workspace]
-members=["packages/domain"]
+members=["packages/domain","packages/sdk-python"]
 
 [tool.uv.sources]
 tracely-domain={workspace=true}
+tracely-sdk={workspace=true}
 
 [dependency-groups]
 dev=[
+    "tracely-sdk",
     "pytest",
     "httpx",
     "mypy",
