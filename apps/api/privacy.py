@@ -190,6 +190,7 @@ def queue(project: str, request: Request):
             """select a.trace,a.span,a.revision from assessments a
          join payloads p using(project_id,trace,span,revision) where p.expires>now() and a.result ? 'score'
          and not exists(select 1 from adjudications d where d.trace=a.trace and d.span=a.span and d.revision=a.revision and (d.actor=%s or d.decision='confirm'))
+         and (select count(*) from adjudications d where d.trace=a.trace and d.span=a.span and d.revision=a.revision and d.decision='overturn')<2
          order by (a.result->>'unsupported')::int desc,a.created limit 50""",
             (actor,),
         ).fetchall()
@@ -205,18 +206,65 @@ def decide(
     request: Request,
 ):
     actor = authorize(request, project, "reviewer")
-    if decision not in {"confirm", "overturn", "abstain"}:
+    if decision not in {"confirm", "overturn", "abstain", "supported", "unsupported"}:
         raise HTTPException(422)
     with scoped(project) as db:
         row = db.execute(
-            """insert into adjudications(trace,span,revision,actor,decision)
-        select a.trace,a.span,a.revision,%s,%s from assessments a join payloads p using(project_id,trace,span,revision)
-        where a.trace=%s and a.span=%s and a.revision=%s and p.expires>now() on conflict do nothing returning decision""",
-            (actor, decision, trace, span, revision),
+            """select (a.result->>'unsupported')::int=0 from assessments a
+        join payloads p using(project_id,trace,span,revision)
+        where a.trace=%s and a.span=%s and a.revision=%s and p.expires>now() and a.result ? 'score'
+        for update of a""",
+            (trace, span, revision),
         ).fetchone()
         if not row:
             raise HTTPException(409)
-    return {"decision": row[0]}
+        previous = db.execute(
+            "select actor,decision from adjudications where trace=%s and span=%s and revision=%s",
+            (trace, span, revision),
+        ).fetchall()
+        decisive = [choice for _, choice in previous if choice != "abstain"]
+        if (
+            any(subject == actor for subject, _ in previous)
+            or "confirm" in decisive
+            or len(decisive) >= 2
+        ):
+            raise HTTPException(409)
+        if decision in ("supported", "unsupported"):
+            decision = "confirm" if row[0] == (decision == "supported") else "overturn"
+        supported = (
+            None
+            if decision == "abstain"
+            else (row[0] if decision == "confirm" else not row[0])
+        )
+        db.execute(
+            """insert into adjudications(trace,span,revision,actor,decision,supported)
+        values(%s,%s,%s,%s,%s,%s)""",
+            (trace, span, revision, actor, decision, supported),
+        )
+    return {"decision": decision}
+
+
+@router.get("/adjudicated")
+def adjudicated(project: str, request: Request):
+    authorize(request, project, "reviewer")
+    with scoped(project) as db:
+        rows = db.execute("""select a.trace,a.span,a.revision,a.result->'score',count(d.supported),bool_and(d.supported),bool_or(d.supported),
+        bool_or(d.decision='confirm') from assessments a join adjudications d using(project_id,trace,span,revision)
+        join payloads p using(project_id,trace,span,revision) where p.expires>now()
+        group by a.trace,a.span,a.revision,a.result,a.created having count(d.supported)>=2 or bool_or(d.decision='confirm')
+        order by a.created desc limit 100""").fetchall()
+        return [
+            {
+                "trace": trace,
+                "span": span,
+                "revision": revision,
+                "original": score,
+                "reviews": count,
+                "adjudicated": int(low) if low is not None and low == high else None,
+                "disputed": low != high,
+            }
+            for trace, span, revision, score, count, low, high, _ in rows
+        ]
 
 
 @router.get("/deliveries")

@@ -102,3 +102,33 @@ def test_invite():
     assert invited.post(url).status_code == 404
     assert invited.get(path + "/traces").is_success
     assert invited.post(path + "/keys").status_code == 403
+
+
+def test_delegated_admin_is_not_owner():
+    from tests.test_operations import project
+
+    owner = login()
+    path = project(owner)
+    target = {"subject": "dev-engineer"}
+    owner.post(
+        path + "/invitations", json={**target, "role": "engineer"}
+    ).raise_for_status()
+    member = login("engineer")
+    uid = path.split("/")[-1]
+    member.post("/v1/invitations/" + uid).raise_for_status()
+    owner.post(path + "/members", json={**target, "action": "admin"}).raise_for_status()
+    item = next(p for p in member.get("/session").json()["projects"] if p["id"] == uid)
+    assert item["role"] == "admin" and not item["owner"]
+    assert (
+        member.post(
+            path + "/projects", json={"name": "project-" + uuid4().hex}
+        ).status_code
+        == 403
+    )
+    assert (
+        member.post(
+            path + "/members", json={"subject": "dev-admin", "action": "remove"}
+        ).status_code
+        == 403
+    )
+    assert member.get(path + "/keys").is_success

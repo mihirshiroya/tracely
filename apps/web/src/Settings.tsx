@@ -210,6 +210,20 @@ export function Sampling() {
     queryFn: () => api(project + "/reviews"),
     refetchInterval: 30000,
   });
+  const outcomes = useQuery<
+    {
+      trace: string;
+      span: string;
+      revision: number;
+      original: number;
+      adjudicated: number | null;
+      disputed: boolean;
+    }[]
+  >({
+    queryKey: ["outcomes"],
+    queryFn: () => api(project + "/adjudicated"),
+    refetchInterval: 30000,
+  });
   const d = result.data;
   return (
     <details>
@@ -235,6 +249,33 @@ export function Sampling() {
               {d.calibration.recall ?? "—"} · Abstentions{" "}
               {d.calibration.abstentions}
             </p>
+            <p>
+              Coverage{" "}
+              {d.calibration.coverage == null
+                ? "—"
+                : (100 * d.calibration.coverage).toFixed(1) + "%"}{" "}
+              · Disagreements {d.calibration.disagreement}
+            </p>
+            <details>
+              <summary>Completed reviews</summary>
+              {outcomes.isError ? (
+                <p>Review history unavailable</p>
+              ) : (
+                outcomes.data?.map((row) => (
+                  <p key={row.trace + row.span + row.revision}>
+                    <code>{row.trace}</code> · Original claim score{" "}
+                    {row.original} ·{" "}
+                    {row.disputed
+                      ? "Reviewers disagree"
+                      : row.adjudicated === 1
+                        ? "Human verdict supported"
+                        : row.adjudicated === 0
+                          ? "Human verdict unsupported"
+                          : "Legacy vote"}
+                  </p>
+                ))
+              )}
+            </details>
             {reviews.data?.map(([trace, span, revision]) => (
               <section key={trace + span + revision}>
                 <code>{trace}</code>
@@ -242,7 +283,7 @@ export function Sampling() {
                 <p>
                   Check whether the response has direct support in the evidence.
                 </p>
-                {["confirm", "overturn", "abstain"].map((choice) => (
+                {["supported", "unsupported", "abstain"].map((choice) => (
                   <button
                     key={choice}
                     onClick={async () => {
@@ -261,12 +302,13 @@ export function Sampling() {
                         );
                         await reviews.refetch();
                         await result.refetch();
+                        await outcomes.refetch();
                       } catch (e) {
                         fail(String(e));
                       }
                     }}
                   >
-                    {choice} assessment
+                    {choice}
                   </button>
                 ))}
               </section>

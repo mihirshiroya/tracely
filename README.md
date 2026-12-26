@@ -116,3 +116,11 @@ Pin baseline_model and candidate_model to the exact revision names your runner r
 Advanced trace filters operate across pages. Only enter non-sensitive references. SDK tags are restricted to refund, support, checkout, billing, search and test. The cost breakdown groups estimates, reported amounts, fees and missing prices. The service evaluates prices at the attempt start time. Customer-run spend is separate from monitored traffic.
 
 The worker checks backlog age and configurable stale request timeouts. Notification cooldown applies to repeats of the same transition. Maintenance runs separately from ingestion. The offline SDK benchmark can be run with `.venv/bin/python scripts/sdk_benchmark.py`.
+
+### Setup verification and review
+
+Set TRACELY_KEY to a project ingest key and TRACELY_URL to the HTTPS collector or local API. Run `.venv/bin/python -m tracely.verify` to send one synthetic two-span trace. The command checks an opaque batch receipt without using read privileges. Exit codes are 0 for processed, 1 for queue failure or timeout, and 2 for setup errors.
+
+An organization founder manages project creation and administrator assignments. The other project administration controls remain available to delegated admins. A blind reviewer selects supported, unsupported or abstain without seeing the machine verdict. A disagreement needs another independent vote. Conflicting votes are marked disputed. Completed reviews keep both the original score and human outcome.
+
+Set TRACELY_PLATFORM_LOGS=1 to emit structured API timing and status records to the service log. These use route patterns and exclude request bodies, query strings and credentials. Route platform logs separately from customer traces.

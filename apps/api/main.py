@@ -1,3 +1,7 @@
+import json
+import logging
+import os
+import time
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
@@ -34,6 +38,7 @@ async def lifespan(app: FastAPI):
         del app.state.database
 
 
+log = logging.getLogger("uvicorn.error")
 app = FastAPI(lifespan=lifespan)
 app.include_router(accounting)
 app.include_router(telemetry)
@@ -49,12 +54,25 @@ def failure(request: Request, status: int):
 
 @app.middleware("http")
 async def identify(request: Request, call_next):
+    start = time.monotonic()
     request.state.id = uuid4().hex
     try:
         response = await call_next(request)
     except Exception:  # noqa: BLE001 - never expose internal details
         response = failure(request, 500)
     response.headers["x-request-id"] = request.state.id
+    if os.getenv("TRACELY_PLATFORM_LOGS") == "1":
+        log.info(
+            "%s",
+            json.dumps(
+                {
+                    "event": "http",
+                    "route": getattr(request.scope.get("route"), "path", "unmatched"),
+                    "status": response.status_code,
+                    "elapsed_ms": round(1000 * (time.monotonic() - start), 2),
+                }
+            ),
+        )
     return response
 
 

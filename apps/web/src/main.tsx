@@ -77,6 +77,7 @@ type Session = {
     role: string;
     environment: string;
     group: string;
+    owner: boolean;
   }[];
 };
 const duration = (n: number | null) => (n === null ? "Unknown" : n + " ms");
@@ -251,7 +252,7 @@ function App() {
             <h1>Trace explorer</h1>
             {role !== "viewer" && <Sampling />}
             {role === "admin" && <Settings />}
-            {role === "admin" && (
+            {role === "admin" && active?.owner && (
               <details>
                 <summary>Create project</summary>
                 <form
@@ -389,8 +390,12 @@ function App() {
                     <code>{key}</code>
                     {scope === "ingest" && (
                       <p>
-                        Set TRACELY_KEY locally and run .venv/bin/python -m
-                        examples.support custom
+                        Set TRACELY_KEY locally, then run{" "}
+                        <code>.venv/bin/python -m tracely.verify</code>. For an
+                        example run{" "}
+                        <code>.venv/bin/python -m examples.support custom</code>
+                        . Replace custom with langchain or langgraph for
+                        framework integrations.
                       </p>
                     )}
                     <button

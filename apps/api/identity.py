@@ -102,9 +102,9 @@ def who(request: Request):
             "select * from pending_invites(%s)", (token,)
         ).fetchall()
         projects = db.execute(
-            """select u.id,u.organization_id,u.role,p.environment,coalesce(p.parent_project,p.id)
+            """select u.id,u.organization_id,u.role,p.environment,coalesce(p.parent_project,p.id),owns_project_org(%s,p.id)
         from user_projects(%s) u join projects p on p.id=u.id order by u.id""",
-            (token,),
+            (token, token),
         ).fetchall()
     managed = bool(os.getenv("OIDC_ISSUER"))
     return {
@@ -115,8 +115,9 @@ def who(request: Request):
                 "role": role,
                 "environment": env,
                 "group": group,
+                "owner": owner,
             }
-            for p, org, role, env, group in projects
+            for p, org, role, env, group, owner in projects
         ],
         "managed": managed,
         "subject": actor[0] if actor else None,
@@ -235,6 +236,21 @@ def change_member(project: str, request: Request, data: MemberChange):
             ).fetchone()
         ):
             raise HTTPException(403)
+        if data.action != "revoke":
+            target = db.execute(
+                "select role from memberships where subject=%s for update",
+                (data.subject,),
+            ).fetchone()
+            if not target:
+                raise HTTPException(404)
+            if (
+                "admin" in (target[0], data.action)
+                and not db.execute(
+                    "select owns_project_org(%s,%s)",
+                    (digest(request.cookies["sid"]), project),
+                ).fetchone()[0]
+            ):
+                raise HTTPException(403)
         if data.action == "revoke":
             result = db.execute(
                 "delete from invitations where subject=%s", (data.subject,)

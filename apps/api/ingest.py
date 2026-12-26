@@ -226,3 +226,20 @@ def persist(project, batch, digest):
             (batch.id, digest, Jsonb(accepted) if accepted else None),
         ).fetchone()
     return {"receipt": row[0]}
+
+
+@router.get("/v1/ingest/receipts/{receipt}")
+def receipt_state(receipt: UUID, request: Request):
+    auth = request.headers.get("authorization", "")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(401)
+    with scoped(resolve(auth[7:])) as db:
+        row = db.execute(
+            """select case when body is null then 'processed'
+            when attempts>=5 and due<=now() then 'failed' else 'pending' end
+        from jobs where receipt=%s and created>now()-interval '48 hours'""",
+            (receipt,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404)
+        return {"state": row[0]}

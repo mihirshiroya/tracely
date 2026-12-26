@@ -28,7 +28,8 @@ with psycopg.connect(os.environ["DATABASE_URL"]) as db:
             if not re.fullmatch(r"oidc:[0-9a-f]{64}", subject):
                 sys.exit("Set ADMIN_SUBJECT to an authenticated OIDC account ID")
             db.execute(
-                "insert into organizations(id) values('primary') on conflict do nothing"
+                "insert into organizations(id,owner_subject) values('primary',%s) on conflict(id) do update set owner_subject=coalesce(organizations.owner_subject,excluded.owner_subject)",
+                (subject,),
             )
             db.execute(
                 "insert into projects(organization_id,id) values('primary','workspace') on conflict do nothing"

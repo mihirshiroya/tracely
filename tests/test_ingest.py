@@ -102,3 +102,29 @@ def test_duplicate_events_and_replay():
     c.post(path + "/queue/" + failed + "/replay").raise_for_status()
     drain(project)
     assert not c.get(path + "/health").json()["dead_letters"]
+
+
+def test_receipt_status_without_trace_read():
+    from fastapi.testclient import TestClient
+
+    from apps.api.main import app
+    from tests.worker_helpers import drain
+
+    admin = login()
+    key = admin.post("/v1/projects/demo/keys").json()["key"]
+    client = TestClient(app, headers={"authorization": "Bearer " + key})
+    uid = str(uuid4())
+    reply = client.post(
+        "/v1/ingest/batches",
+        json={
+            "id": str(uuid4()),
+            "events": [
+                {"trace": uid, "id": uid, "status": "success", "kind": "workflow"}
+            ],
+        },
+    ).json()
+    path = "/v1/ingest/receipts/" + reply["receipt"]
+    drain("demo")
+    assert client.get(path).json() == {"state": "processed"}
+    assert client.get("/v1/projects/demo/traces/" + uid).status_code == 404
+    assert admin.get(path).status_code == 401

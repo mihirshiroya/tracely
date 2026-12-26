@@ -68,3 +68,15 @@ def test_pooled_tenants():
             await database.dispose()
 
     asyncio.run(check())
+
+
+def test_platform_telemetry_excludes_values(monkeypatch, caplog):
+    import logging
+
+    c = login()
+    monkeypatch.setenv("TRACELY_PLATFORM_LOGS", "1")
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        c.get("/v1/projects/demo/traces?workflow=synthetic-canary").raise_for_status()
+    records = [r.getMessage() for r in caplog.records if r.name == "uvicorn.error"]
+    assert any("/v1/projects/{project}/traces" in r for r in records)
+    assert "synthetic-canary" not in str(records)

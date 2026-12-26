@@ -112,3 +112,52 @@ def test_sampling():
     assert c.get(path + "/reviews").json() == [[uid, uid, 1]]
     c.post(path + f"/reviews/{uid}/{uid}/1/confirm").raise_for_status()
     assert c.get(path + "/sampling").json()["calibration"]["precision"] == 1
+
+
+def test_second_independent_label():
+    from apps.api.privacy import sample
+    from tests.test_operations import project
+
+    admin = login()
+    path = project(admin)
+    p = path.split("/")[-1]
+    admin.put(
+        path + "/settings",
+        json={"capture": True, "judging": True, "sample_percent": 100},
+    ).raise_for_status()
+    admin.post(
+        path + "/invitations", json={"subject": "dev-reviewer", "role": "reviewer"}
+    ).raise_for_status()
+    reviewer = login("reviewer")
+    reviewer.post("/v1/invitations/" + p).raise_for_status()
+    uid = str(uuid4())
+    key = admin.post(path + "/keys").json()["key"]
+    event = {
+        "id": uid,
+        "trace": uid,
+        "status": "success",
+        "kind": "workflow",
+        "content": {"answer": "Confirmed", "evidence": "Order confirmed"},
+    }
+    admin.post(
+        "/v1/ingest/batches",
+        json={"id": str(uuid4()), "events": [event]},
+        headers={"Authorization": "Bearer " + key},
+    ).raise_for_status()
+    drain(p)
+    with scoped(p) as db:
+        db.execute("update spans set updated_at=now()-interval '1 minute'")
+        sample(db, p)
+    url = path + f"/reviews/{uid}/{uid}/1/supported"
+    assert admin.post(url).json()["decision"] == "overturn"
+    assert admin.post(url).status_code == 409
+    assert not admin.get(path + "/adjudicated").json()
+    assert reviewer.get(path + "/reviews").json() == [[uid, uid, 1]]
+    reviewer.post(url).raise_for_status()
+    verdict = admin.get(path + "/adjudicated").json()[0]
+    assert (
+        verdict["original"] == 0
+        and verdict["adjudicated"] == 1
+        and verdict["reviews"] == 2
+    )
+    assert not reviewer.get(path + "/reviews").json()

@@ -33,6 +33,7 @@ services:
     environment:
       <<: *appenv
       CONTENT_KEY: ${CONTENT_KEY:-}
+      TRACELY_PLATFORM_LOGS: ${TRACELY_PLATFORM_LOGS:-0}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
