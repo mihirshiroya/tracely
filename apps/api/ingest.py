@@ -51,6 +51,9 @@ class Span(BaseModel):
     )
     links: list[UUID] = Field(default_factory=list, max_length=32)
     first_token_ms: int | None = Field(default=None, ge=0, le=86400000)
+    prompt_snapshot: str | None = Field(
+        default=None, pattern="^[a-f0-9]{64}$", exclude_if=lambda value: value is None
+    )
     release_sha: str | None = Field(default=None, pattern="^[a-f0-9]{40}$")
     usage: Usage | None = None
     reported_usd: Decimal | None = Field(

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, Field
 
-from apps.api.access import authorize, resolve, scoped
+from apps.api.access import authorize, resolve, scoped, sign
 from packages.domain.checks import evaluate
 from packages.domain.gate import gate
 
@@ -29,6 +29,13 @@ class Submission(BaseModel):
     tools: list[str] | None = Field(None, max_length=100)
     latency_ms: int = Field(ge=0, le=86400000)
     usd: Decimal = Field(ge=0, max_digits=24, decimal_places=12)
+    usage: (
+        dict[
+            Literal["input_tokens", "output_tokens", "cached_tokens"],
+            Annotated[int, Field(ge=0, le=10**12)],
+        ]
+        | None
+    ) = None
     status: Literal["success", "error", "timeout", "infrastructure"] = "success"
 
 
@@ -118,6 +125,7 @@ def lock(db, uid):
 def claim(uid: UUID, request: Request):
     project = machine(request, "runner")
     with scoped(project) as db:
+        db.execute("select pg_advisory_xact_lock(10,hashtext(%s))", (project,))
         config, state, spent, reserved, _ = lock(db, uid)
         if state not in ("running", "queued"):
             return {"state": state}
@@ -128,6 +136,9 @@ def claim(uid: UUID, request: Request):
                     "update experiments set state='budget_stopped' where id=%s", (uid,)
                 )
             return {"state": "waiting" if reserved else "budget_stopped"}
+        reason = dispatch_limit(db, maximum)
+        if reason:
+            return {"state": "waiting", "reason": reason}
         row = db.execute(
             """with next as (select case_id,variant,repetition from trials where experiment=%s and token is null
            order by case_id,repetition,random() limit 1 for update skip locked)
@@ -173,7 +184,7 @@ def record(db, uid, data):
     if not row:
         raise HTTPException(404)
     if row[1]:
-        return row[1]
+        return public_result(row[1])
     maximum = Decimal(config["max_per_trial"])
     if data.usd > maximum or state != "running":
         raise HTTPException(409)
@@ -182,6 +193,10 @@ def record(db, uid, data):
         (row[0], config["snapshot"]),
     ).fetchone()[0]
     result = evaluate(case, data.output, data.tools)
+    if data.usage:
+        result["usage"] = data.usage
+    if data.output is not None:
+        result["_fingerprint"] = sign(f"output/{uid}/{row[0]}/{data.output}")
     if data.status != "success":
         result.update(
             passed=None if data.status == "infrastructure" else False,
@@ -230,7 +245,7 @@ def record(db, uid, data):
         "update experiments set reserved=reserved-%s,spent=spent+%s,state=%s where id=%s",
         (maximum, data.usd, state, uid),
     )
-    return result
+    return public_result(result)
 
 
 @router.get("/v1/projects/{project}/experiments/{uid}")
@@ -291,7 +306,7 @@ def results(project: str, uid: UUID, request: Request):
         return [
             row[0]
             for row in db.execute(
-                """select jsonb_build_object('case',case_id,'variant',variant,'repetition',repetition,'score',result)
+                """select jsonb_build_object('case',case_id,'variant',variant,'repetition',repetition,'score',result-'_fingerprint')
         from trials where experiment=%s and result is not null order by (result->>'passed')::boolean,case_id,repetition,variant""",
                 (uid,),
             )
@@ -457,3 +472,72 @@ def settle(project: str, uid: UUID, request: Request, data: Settlement):
             (actor, f"settle {uid} {data.decision} {data.reference}"),
         )
     return {"settled": True}
+
+
+def public_result(result):
+    return {k: v for k, v in result.items() if k != "_fingerprint"}
+
+
+def dispatch_limit(db, maximum):
+    policy = db.execute(
+        "select concurrent_calls,calls_per_minute,daily_usd from settings"
+    ).fetchone()
+    if not policy or not any(policy):
+        return None
+    concurrency, rate, budget = policy
+    active, recent, committed = (
+        db.execute("""select count(*) filter(where result is null),
+    count(*) filter(where claimed>statement_timestamp()-interval '1 minute'),
+    coalesce(sum(case when result is null then (manifest->>'max_per_trial')::numeric when claimed>=date_trunc('day',statement_timestamp(),'UTC') then (result->>'usd')::numeric else 0 end),0)
+    from trials join experiments on experiment=id
+    where claimed is not null and (result is null or claimed>=least(date_trunc('day',statement_timestamp(),'UTC'),statement_timestamp()-interval '1 minute'))""").fetchone()
+    )
+    if concurrency and active >= concurrency:
+        return "concurrency"
+    if rate and recent >= rate:
+        return "rate"
+    if budget and committed + maximum > budget:
+        return "daily budget"
+    return None
+
+
+@router.get("/v1/projects/{project}/experiments/{uid}/pairs")
+def pairs(project: str, uid: UUID, request: Request, tag: str | None = None):
+    access(project, request)
+    with scoped(project) as db:
+        config, state, *_ = lock(db, uid)
+        if state == "invalidated":
+            raise HTTPException(410)
+        cases = db.execute(
+            "select manifest->'cases' from snapshots where id=%s", (config["snapshot"],)
+        ).fetchone()[0]
+        rows = db.execute(
+            """select b.case_id,b.repetition,b.result,c.result from trials b join trials c
+        using(project_id,experiment,case_id,repetition) where b.experiment=%s and b.variant='baseline' and c.variant='candidate'
+        and b.result is not null and c.result is not null order by b.case_id,b.repetition""",
+            (uid,),
+        ).fetchall()
+    result = []
+    for i, rep, left, right in rows:
+        tags = cases[i].get("tags", [])
+        if tag and tag not in tags:
+            continue
+        changed = (
+            left["_fingerprint"] != right["_fingerprint"]
+            if "_fingerprint" in left and "_fingerprint" in right
+            else None
+        )
+        result.append(
+            {
+                "case": i,
+                "repetition": rep,
+                "tags": tags,
+                "output_changed": changed,
+                "regression": left["passed"] is True and right["passed"] is False,
+                "baseline": public_result(left),
+                "candidate": public_result(right),
+                "latency_delta_ms": right["latency_ms"] - left["latency_ms"],
+                "cost_delta_usd": str(Decimal(right["usd"]) - Decimal(left["usd"])),
+            }
+        )
+    return sorted(result, key=lambda row: not row["regression"])

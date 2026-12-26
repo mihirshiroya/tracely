@@ -47,3 +47,16 @@ def test_trusted_context(monkeypatch):
         and records[1]["root_start"] == records[0]["root_start"]
     )
     assert "canary" not in str(records)
+
+
+def test_resolved_prompt_revision(monkeypatch):
+    monitor = Monitor("", "")
+    records: list[dict] = []
+    monkeypatch.setattr(monitor, "send", records.append)
+    with monitor.span("llm", "model", prompt_snapshot="a" * 64, release_sha="b" * 40):
+        pass
+    monitor.close()
+    assert (
+        records[0]["prompt_snapshot"] == "a" * 64
+        and records[0]["release_sha"] == "b" * 40
+    )

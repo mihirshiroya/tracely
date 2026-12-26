@@ -24,7 +24,9 @@ class Import(BaseModel):
 
 
 class Case(BaseModel):
-    tags: list[str] = Field(default_factory=list, max_length=32)
+    tags: list[Annotated[str, Field(pattern="^[A-Za-z0-9_-]{1,64}$")]] = Field(
+        default_factory=list, max_length=32
+    )
     tool: str | None = Field(None, max_length=4096)
     output_schema: dict | None = None
 

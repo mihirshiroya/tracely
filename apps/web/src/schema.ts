@@ -726,6 +726,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project}/experiments/{uid}/pairs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pairs */
+        get: operations["pairs_v1_projects__project__experiments__uid__pairs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -1195,6 +1212,12 @@ export interface components {
         };
         /** Settings */
         "Settings-Input": {
+            /** Daily Usd */
+            daily_usd?: number | string | null;
+            /** Calls Per Minute */
+            calls_per_minute?: number | null;
+            /** Concurrent Calls */
+            concurrent_calls?: number | null;
             /** Latency Ms */
             latency_ms?: number | null;
             /** Tool Error Percent */
@@ -1244,6 +1267,12 @@ export interface components {
         };
         /** Settings */
         "Settings-Output": {
+            /** Daily Usd */
+            daily_usd?: string | null;
+            /** Calls Per Minute */
+            calls_per_minute?: number | null;
+            /** Concurrent Calls */
+            concurrent_calls?: number | null;
             /** Latency Ms */
             latency_ms?: number | null;
             /** Tool Error Percent */
@@ -1323,6 +1352,10 @@ export interface components {
             latency_ms: number;
             /** Usd */
             usd: number | string;
+            /** Usage */
+            usage?: {
+                [key: string]: number;
+            } | null;
             /**
              * Status
              * @default success
@@ -2919,6 +2952,40 @@ export interface operations {
                 "application/json": components["schemas"]["Settlement"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pairs_v1_projects__project__experiments__uid__pairs_get: {
+        parameters: {
+            query?: {
+                tag?: string | null;
+            };
+            header?: never;
+            path: {
+                project: string;
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

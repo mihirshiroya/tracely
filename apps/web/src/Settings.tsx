@@ -43,6 +43,9 @@ export function Settings() {
             )
               return;
             api(project + "/settings", "PUT", {
+              daily_usd: f.get("daily_usd") || null,
+              calls_per_minute: f.get("calls_per_minute") || null,
+              concurrent_calls: f.get("concurrent_calls") || null,
               latency_ms: f.get("latency_ms") || null,
               tool_error_percent: f.get("tool_error_percent") || null,
               cost_usd: f.get("cost_usd") || null,
@@ -77,6 +80,39 @@ export function Settings() {
               </label>
             ))}
           </div>
+          <h3>Runner limits across all comparisons</h3>
+          <p>
+            Blank fields leave the per-run budget in effect without an
+            additional project limit.
+          </p>
+          <label>
+            Daily USD (UTC)
+            <input
+              type="number"
+              min="0"
+              step="any"
+              name="daily_usd"
+              defaultValue={d.daily_usd ?? ""}
+            />
+          </label>
+          <label>
+            Calls per minute
+            <input
+              type="number"
+              min="1"
+              name="calls_per_minute"
+              defaultValue={d.calls_per_minute ?? ""}
+            />
+          </label>
+          <label>
+            Concurrent calls
+            <input
+              type="number"
+              min="1"
+              name="concurrent_calls"
+              defaultValue={d.concurrent_calls ?? ""}
+            />
+          </label>
           <p>
             Optional five-minute thresholds. Leave blank to disable a signal.
           </p>

@@ -42,6 +42,9 @@ type Span = {
   status: string;
   offset_ms: number;
   relationship?: string;
+  prompt_snapshot?: string;
+  release_sha?: string;
+  price_source?: string;
   attempt_usd?: string;
   attempt?: number;
   graph_step?: number;
@@ -468,7 +471,12 @@ function App() {
                       </summary>
                       <p>
                         {s.relationship && <b>{s.relationship}</b>}
-                        {s.attempt_usd && <span>USD {s.attempt_usd} · </span>}
+                        {s.attempt_usd && (
+                          <span>
+                            USD {s.attempt_usd} ({s.price_source ?? "fee"})
+                            ·{" "}
+                          </span>
+                        )}
                         {s.first_token_ms != null && (
                           <span>First token {s.first_token_ms} ms · </span>
                         )}
@@ -477,6 +485,16 @@ function App() {
                           ? "Approved content"
                           : "Content capture disabled"}
                       </p>
+                      {s.prompt_snapshot && (
+                        <p>
+                          Prompt snapshot <code>{s.prompt_snapshot}</code>
+                        </p>
+                      )}
+                      {s.release_sha && (
+                        <p>
+                          Release <code>{s.release_sha}</code>
+                        </p>
+                      )}
                       {(s.node_ref || s.thread_ref || s.checkpoint_ref) && (
                         <p style={{ overflowWrap: "anywhere" }}>
                           {s.node_ref && (

@@ -79,3 +79,24 @@ Project rates are entered in USD per million tokens. Each immutable version is v
 Admins may configure staging or production publication triggers in Releases. Promoting a configured label requires an admin and atomically queues a comparison on that snapshot. Each run has its own budget. A production trigger runs after promotion and does not replace the pre-existing approval gate. Import and snapshot POST requests accept an optional UUID Idempotency-Key. Reusing the key for different published data returns 409.
 
 For interrupted customer runners, stop the runner first. Check the provider record. Submit any recovered result with the original claim token. If no result is recoverable, use Publication triggers and reservations. A charged attempt settles at the verified amount and is excluded from scoring. Only choose never dispatched with confirmation from the provider. That action invalidates the token and permits a fresh claim. Keep credentials and personal data out of the reference field. Unresolved calls remain reserved.
+
+### Customer-side model comparisons
+
+Use a separate runner process with its own scoped key. Map both workflow SHAs in the experiment to pinned text model configurations. This example uses only the local fake model.
+
+```python
+from decimal import Decimal
+from packages.runner.customer import work
+from packages.runner.providers import Model, comparison
+
+fixture = Model("fake", "refund-v1", 8192, 256, Decimal("2"), Decimal("0.50"), Decimal("8"))
+workflow = comparison({"a" * 40: fixture, "b" * 40: fixture})
+# client is an httpx.Client authenticated with the project's runner key.
+# work(client, experiment_id, workflow)
+```
+
+For the OpenAI Chat Completions or Anthropic Messages adapter, configure provider `openai` or `anthropic`, a pinned revision, context and output limits, approved USD rates per million and a customer-side key from a secret manager. Only enable these for data approved for that provider. No live credentials are needed for tests. Use `model.generate(prompt, limit, on_text=callback)` to stream. Preflight uses UTF-8 length plus wrapper allowance, not the provider's tokenizer. Use provider-side spend controls too. Ambiguous failures, incomplete streams and unpriced cache writes require reconciliation. No automatic provider retries.
+
+Privacy, limits and access supports optional concurrent, rolling one-minute and UTC daily limits across runs. Daily spend uses claim time and counts open reservations from every day. The runner returns waiting when limits block dispatch. Poll again later. JSONL imports accept tags and recorded tool fixtures. Compare paired results shows regressions first, with tag filtering and a JSON download. A keyed fingerprint lets the service detect differences without retaining raw outputs. Pass the snapshot returned by PromptResolver.render as prompt_snapshot and the workflow commit as release_sha to Monitor.span.
+
+The optional customer-side `packages.runner.rubric.assess` sends answer and numbered evidence to a tool-free model. It validates claim and source excerpts and allows one repair within its separate budget. Exact quotes establish provenance only. Review semantic judgments with a human. The server's automatic sampler remains local and deterministic. Both external adapters are tested against HTTP fixtures.

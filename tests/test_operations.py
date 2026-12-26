@@ -163,3 +163,75 @@ def test_publication_and_reconciliation():
     )
     assert status["completed"] == 1 and status["state"] == "budget_stopped"
     assert c.get(run + "/results").json()[0]["score"]["passed"] is None
+
+
+def test_project_dispatch_limits_and_pairs():
+    c = login()
+    path = project(c)
+    sid = c.post(
+        path + "/imports",
+        json={
+            "publish": True,
+            "format": "jsonl",
+            "consent": True,
+            "content": '{"external_id":"one","input":"example","tags":["support"],"expected":"yes"}',
+        },
+    ).json()["id"]
+    config = {
+        "snapshot": sid,
+        "baseline": "a" * 40,
+        "candidate": "b" * 40,
+        "budget": "3",
+        "max_per_trial": "1",
+        "repetitions": 1,
+    }
+
+    def create():
+        return c.post(
+            path + "/experiments",
+            json=config,
+            headers={"Idempotency-Key": str(uuid4())},
+        ).json()["id"]
+
+    run, other = create(), create()
+    runner = c.post(path + "/keys?scope=runner").json()["key"]
+    auth = {"Authorization": "Bearer " + runner}
+
+    def claim(uid):
+        return (
+            c.post("/v1/runner/" + uid + "/claim", headers=auth)
+            .raise_for_status()
+            .json()
+        )
+
+    def submit(item):
+        baseline = item["revision"] == config["baseline"]
+        response = c.post(
+            "/v1/runner/" + run + "/submit",
+            headers=auth,
+            json={
+                "token": item["token"],
+                "output": "yes" if baseline else "no",
+                "usd": "0.5",
+                "latency_ms": 1 if baseline else 2,
+                "usage": {"input_tokens": 12},
+            },
+        )
+        assert response.is_success and "_fingerprint" not in response.text
+
+    c.put(path + "/settings", json={"concurrent_calls": 1}).raise_for_status()
+    first = claim(run)
+    assert claim(other)["reason"] == "concurrency"
+    submit(first)
+    c.put(path + "/settings", json={"calls_per_minute": 1}).raise_for_status()
+    assert claim(other)["reason"] == "rate"
+    c.put(path + "/settings", json={"daily_usd": "1"}).raise_for_status()
+    assert claim(other)["reason"] == "daily budget"
+    c.put(path + "/settings", json={"daily_usd": "1.50"}).raise_for_status()
+    submit(claim(run))
+    pairs = path + "/experiments/" + run + "/pairs"
+    assert c.get(pairs + "?tag=other").json() == []
+    row = c.get(pairs + "?tag=support").json()[0]
+    assert row["regression"] and row["output_changed"] and row["latency_delta_ms"] == 1
+    assert row["candidate"]["usage"]["input_tokens"] == 12
+    assert "_fingerprint" not in str(row)

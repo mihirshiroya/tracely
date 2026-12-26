@@ -5,6 +5,7 @@ import inspect
 import os
 import queue
 import random
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -136,6 +137,8 @@ class Monitor:
         invocation_id=None,
         links=(),
         first_token_ms=None,
+        prompt_snapshot=None,
+        release_sha=None,
     ):
         if self.pid != os.getpid():
             self.__init__(self.url, self.key, self.queue.maxsize)
@@ -187,6 +190,14 @@ class Monitor:
                         "trace": trace,
                         "root_start": root_start,
                         "usage": clean,
+                        "prompt_snapshot": prompt_snapshot
+                        if isinstance(prompt_snapshot, str)
+                        and re.fullmatch("[0-9a-f]{64}", prompt_snapshot)
+                        else None,
+                        "release_sha": release_sha
+                        if isinstance(release_sha, str)
+                        and re.fullmatch("[0-9a-f]{40}", release_sha)
+                        else None,
                         "content": sanitize(approved_content) or None,
                         "attempt": attempt if type(attempt) is int else 1,
                         "invocation_id": str(UUID(str(invocation_id)))

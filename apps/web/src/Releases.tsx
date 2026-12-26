@@ -383,6 +383,13 @@ export function Releases({ admin }: { admin: boolean }) {
                 <button>Resume unfinished trials</button>
               </form>
             )}
+          {progress.data.completed > 0 && (
+            <Comparison
+              key={run}
+              run={run}
+              completed={progress.data.completed}
+            />
+          )}
           {progress.data.gate ? (
             <pre>{JSON.stringify(progress.data.gate, null, 2)}</pre>
           ) : (
@@ -402,6 +409,75 @@ export function Releases({ admin }: { admin: boolean }) {
       )}
       {progress.isError && <p role="alert">Unable to load run</p>}
       <p role="status">{msg}</p>
+    </details>
+  );
+}
+
+type Pair = {
+  case: number;
+  repetition: number;
+  tags: string[];
+  output_changed: boolean | null;
+  regression: boolean;
+  baseline: { reason: string };
+  candidate: { reason: string };
+  latency_delta_ms: number;
+  cost_delta_usd: string;
+};
+function Comparison({ run, completed }: { run: string; completed: number }) {
+  const [tag, filter] = useState("");
+  const path = base + "/experiments/" + run + "/pairs";
+  const pairs = useQuery<Pair[]>({
+    queryKey: ["pairs", run, completed],
+    queryFn: () => api(path),
+  });
+  const rows =
+    pairs.data?.filter((row) => !tag || row.tags.includes(tag)) ?? [];
+  return (
+    <details>
+      <summary>Compare paired results</summary>
+      {pairs.isError ? (
+        <p>Unable to load comparisons</p>
+      ) : (
+        <>
+          <label>
+            Case tag
+            <select value={tag} onChange={(e) => filter(e.target.value)}>
+              <option value="">All tags</option>
+              {Array.from(new Set(pairs.data?.flatMap((row) => row.tags)))
+                .sort()
+                .map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+            </select>
+          </label>
+          <p>
+            {rows.length} pairs · {rows.filter((row) => row.regression).length}{" "}
+            regressions · Showing first 100
+          </p>
+          <a
+            href={"/api" + path + "?tag=" + encodeURIComponent(tag)}
+            download="comparisons.json"
+          >
+            Download filtered comparisons
+          </a>
+          {rows.slice(0, 100).map((row) => (
+            <p key={row.case + "-" + row.repetition}>
+              <strong>
+                {row.regression ? "Regression · " : ""}Case {row.case + 1},
+                repetition {row.repetition + 1}
+              </strong>{" "}
+              · {row.baseline.reason} → {row.candidate.reason} ·{" "}
+              {row.output_changed === null
+                ? "Output unavailable"
+                : row.output_changed
+                  ? "Output changed"
+                  : "Same output"}{" "}
+              · Δ {row.latency_delta_ms} ms · Δ USD {row.cost_delta_usd}
+            </p>
+          ))}
+        </>
+      )}
     </details>
   );
 }
