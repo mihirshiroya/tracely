@@ -80,6 +80,7 @@ def main():
                 time.sleep(0.05)
             return ack, root, len(payload) // 20, time.monotonic() - start
 
+        missed = False
         for rate, seconds in ((50, 60), (250, 300)):
             jobs = []
             start = time.monotonic()
@@ -102,6 +103,7 @@ def main():
                 or p95([t[0] for t in timings]) >= 300
                 or p95([t[3] for t in timings]) >= 5000
             ):
+                missed = True
                 print("Performance target missed", file=sys.stderr)
             print(
                 "target",
@@ -130,11 +132,10 @@ def main():
             return time.monotonic() - start
 
         with ThreadPoolExecutor(20) as pool:
-            print(
-                "20 concurrent dashboard requests p95 ms",
-                p95(list(pool.map(dashboard, range(20)))),
-                flush=True,
-            )
+            latency = p95(list(pool.map(dashboard, range(20))))
+            print("20 concurrent dashboard requests p95 ms", latency, flush=True)
+        if missed or latency >= 2000:
+            raise SystemExit("Local performance targets missed")
 
 
 if __name__ == "__main__":

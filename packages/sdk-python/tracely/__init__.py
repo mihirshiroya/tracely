@@ -138,6 +138,7 @@ class Monitor:
         links=(),
         first_token_ms=None,
         prompt_snapshot=None,
+        tags=(),
         release_sha=None,
     ):
         if self.pid != os.getpid():
@@ -188,6 +189,19 @@ class Monitor:
                 self.queue.put_nowait(
                     {
                         "trace": trace,
+                        "tags": [
+                            tag
+                            for tag in tags
+                            if tag
+                            in (
+                                "refund",
+                                "support",
+                                "checkout",
+                                "billing",
+                                "search",
+                                "test",
+                            )
+                        ][:6],
                         "root_start": root_start,
                         "usage": clean,
                         "prompt_snapshot": prompt_snapshot

@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal
 from math import ceil
 
@@ -59,11 +60,12 @@ def reconcile(trace, rates):
         if not usage and reported is None and fee is None and s["kind"] != "llm":
             continue
         value = None
+        prices = rates(s.get("offset_ms", 0)) if callable(rates) else rates
         if reported is not None:
             value = Decimal(reported)
             s["price_source"] = "reported"
-        elif usage and usage["model"] in rates:
-            rate_id, fresh, cached, output = rates[usage["model"]]
+        elif usage and usage["model"] in prices:
+            rate_id, fresh, cached, output = prices[usage["model"]]
             n = usage["input_tokens"] - (
                 usage["cached_tokens"] if usage["cached_in_input"] else 0
             )
@@ -98,4 +100,25 @@ def rate_history(db):
 
 
 def prices_at(cards, started):
-    return {model: values for model, *values, valid in cards if started in valid}
+    def resolve(offset):
+        when = started + timedelta(milliseconds=offset)
+        return {model: values for model, *values, valid in cards if when in valid}
+
+    return resolve
+
+
+def invocation_summary(rows):
+    groups = {}
+    for index, row in enumerate(rows):
+        key = (row.get("trace"), row.get("invocation_id") or row.get("id") or index)
+        groups.setdefault(key, []).append(row)
+    outcomes = [
+        max(items, key=lambda r: (r.get("attempt", 1), r.get("offset_ms", 0)))["status"]
+        for items in groups.values()
+    ]
+    return {
+        "invocations": len(groups),
+        "successful_invocations": outcomes.count("success"),
+        "failed_attempts": sum(r["status"] in ("error", "timeout") for r in rows),
+        "unpriced": sum(r.get("usd") is None for r in rows),
+    }

@@ -13,6 +13,9 @@ router = APIRouter(prefix="/v1/projects/{project}")
 
 
 class Settings(BaseModel):
+    stale_minutes: int = Field(default=60, ge=1, le=43200)
+    backlog_seconds: int = Field(default=300, ge=1, le=86400)
+    cooldown_minutes: int = Field(default=5, ge=0, le=1440)
     daily_usd: Decimal | None = Field(
         default=None, gt=0, max_digits=24, decimal_places=12
     )
@@ -58,8 +61,8 @@ def save(project: str, request: Request, data: Settings) -> Settings:
         db.execute("select pg_advisory_xact_lock(hashtext(%s))", (project,))
         db.execute("delete from settings")
         db.execute(
-            """insert into settings(daily_usd,calls_per_minute,concurrent_calls,capture,judging,content_days,metadata_days,quota,sample_percent,error_percent,min_requests,latency_ms,tool_error_percent,cost_usd)
-        values(%(daily_usd)s,%(calls_per_minute)s,%(concurrent_calls)s,%(capture)s,%(judging)s,%(content_days)s,%(metadata_days)s,%(quota)s,%(sample_percent)s,%(error_percent)s,%(min_requests)s,%(latency_ms)s,%(tool_error_percent)s,%(cost_usd)s)""",
+            """insert into settings(stale_minutes,backlog_seconds,cooldown_minutes,daily_usd,calls_per_minute,concurrent_calls,capture,judging,content_days,metadata_days,quota,sample_percent,error_percent,min_requests,latency_ms,tool_error_percent,cost_usd)
+        values(%(stale_minutes)s,%(backlog_seconds)s,%(cooldown_minutes)s,%(daily_usd)s,%(calls_per_minute)s,%(concurrent_calls)s,%(capture)s,%(judging)s,%(content_days)s,%(metadata_days)s,%(quota)s,%(sample_percent)s,%(error_percent)s,%(min_requests)s,%(latency_ms)s,%(tool_error_percent)s,%(cost_usd)s)""",
             data.model_dump(),
         )
         if not data.capture:
@@ -134,7 +137,7 @@ def sample(db, project):
     join spans root on root.trace=s.trace and root.id=s.trace
     left join assessments a on a.trace=s.trace and a.span=s.id and a.revision=s.revision
     where a.trace is null and p.expires>now() and root.data->>'status' in ('success','error')
-    and root.created<=now()-interval '30 seconds' and mod(abs(hashtext(p.trace::text)::bigint),100)<%s
+    and greatest(root.updated_at,s.updated_at)<=now()-interval '30 seconds' and mod(abs(hashtext(p.trace::text)::bigint),100)<%s
     limit 25 for update of p skip locked""",
         (policy.sample_percent,),
     ).fetchall()
@@ -162,9 +165,9 @@ def stats(project: str, request: Request):
         enabled = settings(db).judging
         eligible, sampled, scored = (
             db.execute("""select count(*),count(a.span),count(a.result->'score')
-        from payloads p join spans root on root.trace=p.trace and root.id=p.trace
+        from payloads p join spans s on s.trace=p.trace and s.id=p.span and s.revision=p.revision join spans root on root.trace=p.trace and root.id=p.trace
         left join assessments a on p.trace=a.trace and p.span=a.span and a.revision=p.revision
-        where p.expires>now() and root.data->>'status' in ('success','error') and root.created<=now()-interval '30 seconds'""").fetchone()
+        where p.expires>now() and root.data->>'status' in ('success','error') and greatest(root.updated_at,s.updated_at)<=now()-interval '30 seconds'""").fetchone()
         )
         decisions = db.execute("""select (a.result->>'unsupported')::int>0,d.decision from assessments a
             join adjudications d using(project_id,trace,span,revision)

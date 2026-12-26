@@ -50,7 +50,7 @@ def publish_rate(project: str, request: Request, data: Rate):
         if not row:
             raise HTTPException(409)
         db.execute(
-            "update minute_metrics set observations=null where bucket>=date_trunc('minute',%s::timestamptz)",
+            "update minute_metrics set observations=null where bucket>=date_trunc('minute',%s::timestamptz)-interval '1 day'",
             (data.effective,),
         )
         db.execute(
@@ -107,6 +107,8 @@ def observations(db, start, end, limit=None):
     if dirty:
         cards = rate_history(db)
         grouped: dict = {b: [] for b in dirty}
+        # Rebuild many roots together, avoiding repeated partition scans.
+        db.execute("set local enable_nestloop=off")
         for stamp, root, children, failures in db.execute(
             """select r.started,root.data,jsonb_agg(s.data) filter(where s.id<>s.trace and (s.data->>'kind'='llm' or s.data->>'usage' is not null
         or s.data->>'reported_usd' is not null or s.data->>'fee_usd' is not null)),
@@ -126,6 +128,7 @@ def observations(db, start, end, limit=None):
                     "tool_failures": failures,
                 }
             )
+        db.execute("set local enable_nestloop=default")
         buckets.update(grouped)
         with db.cursor() as cur:
             cur.executemany(

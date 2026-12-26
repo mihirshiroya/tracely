@@ -1,3 +1,4 @@
+import { TemplateEditor } from "./TemplateEditor";
 import { project } from "./project";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -80,6 +81,15 @@ export function Releases({ admin }: { admin: boolean }) {
   return (
     <details>
       <summary>Datasets, prompts and release checks</summary>
+      <TemplateEditor
+        key={snapshot}
+        previous={selected?.prompt ? snapshot : undefined}
+        published={(id) => {
+          versions.refetch();
+          pick(id);
+          report("Prompt published");
+        }}
+      />
       <h3>Import sanitized examples</h3>
       <p>
         Use synthetic data only. Include external_id, input and expected. Review
@@ -188,7 +198,11 @@ export function Releases({ admin }: { admin: boolean }) {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const fields = Object.fromEntries(new FormData(e.currentTarget));
+              const fields = Object.fromEntries(
+                Array.from(new FormData(e.currentTarget)).filter(
+                  ([, value]) => value !== "",
+                ),
+              );
               perform(async () => {
                 if (admin && publication) {
                   await api(base + "/publication-rules/" + label, "PUT", {
@@ -225,6 +239,33 @@ export function Releases({ admin }: { admin: boolean }) {
                 <input name={k} pattern="[0-9a-f]{40}" required />
               </label>
             ))}
+            <details>
+              <summary>Model revisions and zero baselines</summary>
+              <p>
+                Pin both model revisions for a blocking comparison. Changing
+                both model and workflow or omitting model pins makes the run
+                exploratory.
+              </p>
+              {["baseline", "candidate"].map((k) => (
+                <label key={k}>
+                  {k} model revision
+                  <input name={k + "_model"} maxLength={100} />
+                </label>
+              ))}
+              <label>
+                Maximum p95 ms if baseline is zero
+                <input type="number" min="0" name="absolute_latency_ms" />
+              </label>
+              <label>
+                Maximum USD per case if baseline is zero
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  name="absolute_cost_usd"
+                />
+              </label>
+            </details>
             <label>
               Repetitions
               <input
@@ -354,6 +395,10 @@ export function Releases({ admin }: { admin: boolean }) {
             {progress.data.total} completed · USD {progress.data.spent} spent ·
             USD {progress.data.reserved} reserved
           </p>
+          <details>
+            <summary>Frozen comparison manifest</summary>
+            <pre>{JSON.stringify(progress.data.manifest, null, 2)}</pre>
+          </details>
           <a
             href={"/api" + base + "/experiments/" + run + "/results"}
             download="scores.json"

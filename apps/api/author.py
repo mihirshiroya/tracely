@@ -163,7 +163,7 @@ def promote(
         if (
             label == "production"
             and not db.execute(
-                """select 1 from runs where id=%s and snapshot=%s and report->'gate'->>'decision'='pass' and report->>'provider'='customer' and report->>'label_revision'=%s""",
+                """select 1 from runs where id=%s and snapshot=%s and report->'gate'->>'decision'='pass' and report->>'provider'='customer' and report->>'exploratory'='false' and report->>'label_revision'=%s""",
                 (data.approved_run, data.snapshot, str(previous)),
             ).fetchone()
         ):
@@ -208,13 +208,18 @@ def prompt(project: str, label: str, request: Request):
         raise HTTPException(404)
     with scoped(project) as db:
         row = db.execute(
-            """select h.snapshot,h.revision,s.manifest->>'prompt' from prompt_history h
+            """select h.snapshot,h.revision,s.manifest->>'prompt',s.manifest->'variables' from prompt_history h
         join snapshots s on s.project_id=h.project_id and s.id=h.snapshot where h.label=%s order by h.revision desc limit 1""",
             (label,),
         ).fetchone()
     if not row:
         raise HTTPException(404)
-    return {"snapshot": row[0], "revision": row[1], "template": row[2]}
+    return {
+        "snapshot": row[0],
+        "revision": row[1],
+        "template": row[2],
+        "variables": row[3] or {"order": "string"},
+    }
 
 
 class Derived(BaseModel):

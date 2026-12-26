@@ -16,6 +16,8 @@ from apps.api.identity import router as auth
 from apps.api.ingest import router as ingest_router
 from apps.api.lab import router as lab
 from apps.api.privacy import router as privacy
+from apps.api.publication import router as publication
+from apps.api.spend import router as spend
 from apps.api.telemetry import router as telemetry
 from packages.db.session import engine, transaction
 
@@ -35,6 +37,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 app.include_router(accounting)
 app.include_router(telemetry)
+app.include_router(publication)
+app.include_router(spend)
 
 
 def failure(request: Request, status: int):

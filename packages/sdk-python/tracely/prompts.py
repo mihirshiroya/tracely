@@ -3,6 +3,8 @@ from collections import OrderedDict
 
 import httpx
 
+from .templates import render
+
 
 class PromptResolver:
     def __init__(self, client, project, ttl=60):
@@ -12,6 +14,9 @@ class PromptResolver:
         self.cache: OrderedDict = OrderedDict()
 
     def render(self, label, order, fallback):
+        return self.render_values(label, {"order": str(order)}, fallback)
+
+    def render_values(self, label, values, fallback):
         item = self.cache.get(label)
         now = time.monotonic()
         if not item or item[0] <= now:
@@ -22,10 +27,18 @@ class PromptResolver:
                 if not response.is_success:
                     return fallback, None
                 prompt = response.json()
-                item = (now + self.ttl, prompt["template"], prompt["snapshot"])
+                item = (
+                    now + self.ttl,
+                    prompt["template"],
+                    prompt["snapshot"],
+                    prompt.get("variables", {"order": "string"}),
+                )
             except (httpx.HTTPError, ValueError, KeyError, TypeError):
                 return fallback, None
             self.cache[label] = item
             if len(self.cache) > 64:
                 self.cache.popitem(last=False)
-        return item[1].replace("{order}", order), item[2]
+        try:
+            return render(item[1], item[3], values), item[2]
+        except (ValueError, TypeError, OverflowError):
+            return fallback, None

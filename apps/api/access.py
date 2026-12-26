@@ -28,7 +28,7 @@ def connect():
                 max_size=16,
                 timeout=10,
                 open=True,
-                kwargs={"connect_timeout": 3},
+                kwargs={"connect_timeout": 3, "prepare_threshold": None},
             )
         return _pool.connection()
 

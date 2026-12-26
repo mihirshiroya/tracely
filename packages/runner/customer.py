@@ -13,9 +13,11 @@ def work(client, experiment, workflow):
             return claim["state"]
         start = time.monotonic()
         # On ambiguous failures leave the reservation intact for reconciliation.
-        result = workflow(
-            claim["revision"], claim["input"], claim["fixture"], claim["maximum"]
-        )
+        args = (claim["input"], claim["fixture"], claim["maximum"])
+        if claim.get("model_revision") and hasattr(workflow, "pinned"):
+            result = workflow.pinned(claim["revision"], claim["model_revision"], *args)
+        else:
+            result = workflow(claim["revision"], *args)
         payload = {
             "latency_ms": round(1000 * (time.monotonic() - start)),
             **result,

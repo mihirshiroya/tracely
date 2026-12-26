@@ -93,6 +93,7 @@ class Model:
         if fresh < 0 or charge > Decimal(limit) or len(text) > 4096:
             raise Unresolved("result outside approved bounds")
         return {
+            "model_revision": self.revision,
             "output": text,
             "tools": [],
             "usd": str(charge),
@@ -167,14 +168,25 @@ class Model:
             raise Unresolved("incomplete provider stream")
 
 
-def comparison(models, *, transport=None):
-    """Map pinned workflow SHAs to provider configurations for customer.work."""
+class Comparison:
+    def __init__(self, models, transport):
+        self.models = models
+        self.transport = transport
 
-    def workflow(revision, prompt, fixture, maximum):
-        if revision not in models:
-            raise ValueError("unconfigured workflow revision")
+    def __call__(self, revision, prompt, fixture, maximum):
+        return self.pinned(revision, None, prompt, fixture, maximum)
+
+    def pinned(self, revision, model_revision, prompt, fixture, maximum):
+        selected = self.models.get(
+            (revision, model_revision), self.models.get(revision)
+        )
+        if not selected or (model_revision and selected.revision != model_revision):
+            raise ValueError("unconfigured model revision")
         if fixture is not None:
             prompt = json.dumps({"input": prompt, "recorded_tool_result": fixture})
-        return models[revision].generate(prompt, maximum, transport=transport)
+        return selected.generate(prompt, maximum, transport=self.transport)
 
-    return workflow
+
+def comparison(models, *, transport=None):
+    """Map workflow SHAs or (SHA, model revision) pairs to provider configurations."""
+    return Comparison(models, transport)

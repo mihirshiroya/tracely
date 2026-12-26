@@ -104,7 +104,9 @@ def test_sampling():
     ).raise_for_status()
     drain(p)
     with scoped(p) as db:
-        db.execute("update spans set created=now()-interval '2 minutes'")
+        db.execute(
+            "update spans set created=now()-interval '2 minutes',updated_at=now()-interval '2 minutes'"
+        )
         sample(db, p)
     assert c.get(path + "/sampling").json()["scored"] == 1
     assert c.get(path + "/reviews").json() == [[uid, uid, 1]]

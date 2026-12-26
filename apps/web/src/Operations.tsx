@@ -1,3 +1,4 @@
+import { Spend } from "./Spend";
 import { Administration } from "./Administration";
 import { project } from "./project";
 import { useQuery } from "@tanstack/react-query";
@@ -10,6 +11,11 @@ type Summary = {
   traffic: string;
   volume: number;
   retries: number;
+  successful_invocations: number;
+  invocations: number;
+  failed_attempts: number;
+  unpriced: number;
+  samples: number;
   p95: number | null;
   error_rate: number | null;
   usd: string | null;
@@ -59,6 +65,7 @@ export function Operations({
       <summary>
         Models, tools and incidents{admin ? " · Administration" : ""}
       </summary>
+      <Spend />
       {query.isError ? (
         <p role="alert">Unable to fetch workspace activity.</p>
       ) : !d ? (
@@ -74,11 +81,14 @@ export function Operations({
                 : d[k].map((r: Summary) => (
                     <p key={r.traffic + r.name}>
                       {r.traffic} · {r.name} · {r.volume} attempts · {r.retries}{" "}
-                      retries ·{" "}
+                      retries · {r.successful_invocations}/{r.invocations}{" "}
+                      successful invocations · {r.failed_attempts} failed
+                      attempts ·{" "}
                       {r.error_rate === null
                         ? "Unknown failure rate"
                         : (100 * r.error_rate).toFixed(1) + "% failed"}{" "}
-                      · p95 {r.p95 ?? "—"} ms ·{" "}
+                      · p95 {r.p95 ?? "—"} ms ({r.samples} samples) ·{" "}
+                      {r.unpriced} unpriced ·{" "}
                       {r.usd ? "$" + r.usd : "Unknown cost"}
                     </p>
                   ))}
@@ -88,8 +98,21 @@ export function Operations({
           {d.incidents.length === 0
             ? "No transitions"
             : d.incidents.map(([t, s]: string[]) => (
-                <p key={t}>
-                  {t} · {s}
+                <p key={t + s}>
+                  <a
+                    href={
+                      "/?" +
+                      new URLSearchParams({
+                        from: new Date(Date.parse(t) - 600000).toISOString(),
+                        until: t,
+                        ...(s.includes("error") || s.includes("tool")
+                          ? { errors: "1" }
+                          : {}),
+                      })
+                    }
+                  >
+                    {t} · {s}
+                  </a>
                 </p>
               ))}
           {admin && (

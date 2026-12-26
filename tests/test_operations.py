@@ -291,3 +291,80 @@ def test_out_of_order_minutes():
     drain(path.split("/")[-1])
     c.post(path + "/metrics/rebuild").raise_for_status()
     assert c.get(path + "/metrics").json()["development"]["volume"] == 3
+
+
+def test_advanced_filters_and_spend():
+    c = login()
+    path = project(c)
+    key = c.post(path + "/keys").json()["key"]
+    trace = str(uuid4())
+    event = {
+        "trace": trace,
+        "id": trace,
+        "kind": "workflow",
+        "name": "support",
+        "status": "success",
+        "duration_ms": 56,
+        "tags": ["refund"],
+        "release_sha": "a" * 40,
+    }
+    tool = {
+        "id": str(uuid4()),
+        "trace": trace,
+        "parent": trace,
+        "kind": "tool",
+        "name": "order",
+        "status": "timeout",
+        "fee_usd": "0.01",
+    }
+    model = {
+        "id": str(uuid4()),
+        "trace": trace,
+        "parent": trace,
+        "kind": "llm",
+        "status": "success",
+        "reported_usd": "0.10",
+        "usage": {
+            "model": "fixture",
+            "input_tokens": 1,
+            "cached_tokens": 0,
+            "output_tokens": 2,
+        },
+    }
+    c.post(
+        "/v1/ingest/batches",
+        headers={"Authorization": "Bearer " + key},
+        json={"id": str(uuid4()), "events": [event, tool, model]},
+    ).raise_for_status()
+    drain(path.split("/")[-1])
+    params = {
+        "trace_id": trace,
+        "tool": "order",
+        "status": "success",
+        "version": "aaa",
+        "model": "fixture",
+        "latency": 56,
+        "minimum_usd": "0.11",
+        "workflow": "support",
+        "tag": "refund",
+        "limit": 1,
+    }
+    assert (
+        c.get(path + "/traces", params=params).raise_for_status().json()[0]["id"]
+        == trace
+    )
+    for changed in [
+        {"latency": 57},
+        {"minimum_usd": "0.12"},
+        {"tag": "search"},
+        {"model": "unknown"},
+    ]:
+        assert c.get(path + "/traces", params={**params, **changed}).json() == []
+    assert (
+        login("viewer").get("/v1/projects/demo/traces?score_below=0.5").status_code
+        == 403
+    )
+    group = c.get(path + "/spend?dimension=workflow").json()["groups"][0]
+    assert Decimal(group["reported"]) == Decimal("0.1") and Decimal(
+        group["fees"]
+    ) == Decimal("0.01")

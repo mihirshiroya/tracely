@@ -12,9 +12,9 @@ def transition(current, windows, minimum=50, threshold=5):
 def maintain(db):
     db.execute("delete from event_receipts where created<now()-interval '48 hours'")
     db.execute("delete from payloads where expires<=now()")
-    days, minimum, threshold = db.execute(
-        "select metadata_days,min_requests,error_percent from settings"
-    ).fetchone() or (30, 50, 5)
+    days, minimum, threshold, stale, backlog = db.execute(
+        "select metadata_days,min_requests,error_percent,stale_minutes,backlog_seconds from settings"
+    ).fetchone() or (30, 50, 5, 60, 300)
     db.execute(
         "delete from spans using trace_registry r where spans.trace=r.trace and r.started<now()-%s*interval '1 day'",
         (days,),
@@ -23,14 +23,33 @@ def maintain(db):
         "delete from trace_registry where started<now()-%s*interval '1 day'", (days,)
     )
     db.execute(
-        """update spans set data=jsonb_set(data,'{status}','"incomplete"') where id=trace and data->>'status'='running' and created<now()-interval '1 hour'"""
+        """update spans set updated_at=now(), data=jsonb_set(data,'{status}','"incomplete"') where id=trace and data->>'status'='running' and updated_at<now()-%s*interval '1 minute'""",
+        (stale,),
     )
     db.execute("delete from spans where created<now()-interval '30 days'")
+    db.execute("set local enable_nestloop=off")
     windows = db.execute("""select count(*),count(*) filter(where data->>'status'='error') from spans join trace_registry using(trace,project_id)
     where started>=date_trunc('minute',now())-interval '10 minutes' and started<date_trunc('minute',now())
-    and data->>'parent' is null and data->>'status' in ('success','error')
+    and id=trace and root_day>=(now() at time zone 'UTC')::date-1 and data->>'status' in ('success','error')
     group by started>=date_trunc('minute',now())-interval '5 minutes'""").fetchall()
+    db.execute("set local enable_nestloop=default")
     evaluate_rules(db, minimum)
+    backlog_state = db.execute(
+        """select case when exists(select 1 from jobs where body is not null and created<now()-%s*interval '1 second')
+    then 'open' else 'resolved' end""",
+        (backlog,),
+    ).fetchone()[0]
+    previous = db.execute(
+        "select state from incidents where signal='queue_age' order by observed desc limit 1"
+    ).fetchone()
+    if (
+        backlog_state != (previous[0] if previous else "resolved")
+        and db.execute(
+            "insert into incidents(signal,state,observed) values('queue_age',%s,date_trunc('minute',now())) on conflict do nothing returning state",
+            (backlog_state,),
+        ).fetchone()
+    ):
+        enqueue(db, "queue_age " + backlog_state)
     row = db.execute(
         "select state from incidents where signal='error_rate' order by observed desc limit 1"
     ).fetchone()
@@ -48,6 +67,15 @@ def enqueue(db, state):
     import os
 
     project = db.execute("select current_setting('app.project')").fetchone()[0]
+    if (
+        state != "test"
+        and db.execute(
+            """select 1 from deliveries where state=%s and observed>now()-
+        coalesce((select cooldown_minutes from settings),5)*interval '1 minute' limit 1""",
+            (state,),
+        ).fetchone()
+    ):
+        return
     channels = ["local"]
     if os.getenv("ALERT_PROJECT") == project:
         if os.getenv("ALERT_WEBHOOK"):

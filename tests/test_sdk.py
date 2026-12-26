@@ -60,3 +60,51 @@ def test_resolved_prompt_revision(monkeypatch):
         records[0]["prompt_snapshot"] == "a" * 64
         and records[0]["release_sha"] == "b" * 40
     )
+
+
+def test_async_branches_and_cancellation(monkeypatch):
+    import asyncio
+
+    records: list[dict] = []
+    monitor = Monitor("", "")
+    monkeypatch.setattr(monitor, "send", records.append)
+
+    async def run():
+        async def branch(cancel):
+            with monitor.span("tool", "order"):
+                await asyncio.sleep(0)
+                if cancel:
+                    raise asyncio.CancelledError
+
+        with monitor.span("workflow", "support") as root:
+            outcomes = await asyncio.gather(
+                branch(True), branch(False), return_exceptions=True
+            )
+            assert isinstance(outcomes[0], asyncio.CancelledError)
+            return root
+
+    root = asyncio.run(run())
+    monitor.close()
+    assert {row["status"] for row in records if row["parent"] == root} == {
+        "canceled",
+        "success",
+    }
+
+
+def test_offline_queue_bounds(monkeypatch):
+    from threading import Event
+
+    release = Event()
+    monitor = Monitor("", "", capacity=2)
+    monkeypatch.setattr(monitor, "send", lambda event: release.wait(2))
+    try:
+
+        @monitor.trace("workflow", "support")
+        def workflow():
+            return "unchanged"
+
+        assert all(workflow() == "unchanged" for _ in range(100))
+        assert monitor.queue.qsize() <= 2 and monitor.drops >= 97
+    finally:
+        release.set()
+        monitor.close()

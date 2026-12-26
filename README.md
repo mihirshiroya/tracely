@@ -106,3 +106,13 @@ The optional customer-side `packages.runner.rubric.assess` sends answer and numb
 Create staging or production under a development project. Each environment is a separately authorized project ID with distinct API keys, memberships, settings and data. Only provisioned memberships appear in the switcher. A production label on a prompt and a production environment are independent choices. Creating an environment does not deploy infrastructure.
 
 The administration panel shows queue health, outstanding reservations, time to first retained trace for new projects and recent adoption. A failed batch can be replayed after diagnosis. See [the runbook](infra/runbook.md) for upgrade, recovery and synthetic performance drills. Stop old writers and run migrations before starting the updated API and workers.
+
+### Typed prompts, filters and gates
+
+Use Datasets, prompts and release checks to preview a typed prompt, inspect its changes and publish it with examples. The template accepts named scalar variables of type string, number, integer or boolean. Each JSONL row supplies external_id, variables and expected. The preview generates a closed JSON Schema. The SDK method `PromptResolver.render_values(label, values, fallback)` performs single-pass substitution and returns the rendered text and snapshot ID.
+
+Pin baseline_model and candidate_model to the exact revision names your runner returns in model_revision. For a model-only comparison, use the same build SHA and configure the runner with (SHA, revision) keys. Missing pins, latest or preview suffixes and simultaneous changes to model and build make a run exploratory. A production promotion requires a matching non-exploratory pass on the current label revision. Older reports without pin information require a fresh comparison. Use absolute_latency_ms or absolute_cost_usd for a zero baseline. The latter is the total cost per case across repetitions.
+
+Advanced trace filters operate across pages. Only enter non-sensitive references. SDK tags are restricted to refund, support, checkout, billing, search and test. The cost breakdown groups estimates, reported amounts, fees and missing prices. The service evaluates prices at the attempt start time. Customer-run spend is separate from monitored traffic.
+
+The worker checks backlog age and configurable stale request timeouts. Notification cooldown applies to repeats of the same transition. Maintenance runs separately from ingestion. The offline SDK benchmark can be run with `.venv/bin/python scripts/sdk_benchmark.py`.

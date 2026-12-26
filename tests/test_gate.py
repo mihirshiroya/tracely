@@ -46,3 +46,29 @@ def test_boundary_coverage():
     assert gate(rows[:-2], "candidate", 120, 1)["decision"] == "inconclusive"
     rows[-1]["critical_violation"] = True
     assert gate(rows, "candidate", 121, 1)["decision"] == "fail"
+
+
+def test_absolute_limits_for_zero_baselines():
+    rows = [
+        {
+            "variant": v,
+            "case": i,
+            "passed": True,
+            "repetition": 0,
+            "latency_ms": 0 if v == "baseline" else 100,
+            "usd": "0" if v == "baseline" else "0.1",
+        }
+        for i in range(100)
+        for v in ("baseline", "candidate")
+    ]
+    assert gate(rows, "candidate", 100, 1)["decision"] == "inconclusive"
+    result = gate(
+        rows, "candidate", 100, 1, absolute_cost_usd="0.1", absolute_latency_ms=100
+    )
+    assert result["decision"] == "pass" and result["cost_change_pct"] is None
+    assert (
+        gate(
+            rows, "candidate", 100, 1, absolute_cost_usd="0.09", absolute_latency_ms=100
+        )["decision"]
+        == "fail"
+    )

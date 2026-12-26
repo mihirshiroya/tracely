@@ -35,6 +35,9 @@ class Usage(BaseModel):
 
 class Span(BaseModel):
     content: dict[str, str] | None = None
+    tags: list[
+        Literal["refund", "support", "checkout", "billing", "search", "test"]
+    ] = Field(default_factory=list, max_length=6, exclude_if=lambda values: not values)
     root_start: AwareDatetime | None = None
     invocation_id: UUID | None = None
     node_ref: str | None = Field(

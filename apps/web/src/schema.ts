@@ -73,6 +73,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project}/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish */
+        post: operations["publish_v1_projects__project__templates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/spend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Spend */
+        get: operations["spend_v1_projects__project__spend_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/live": {
         parameters: {
             query?: never;
@@ -1148,6 +1182,14 @@ export interface components {
         };
         /** Experiment */
         Experiment: {
+            /** Baseline Model */
+            baseline_model?: string | null;
+            /** Candidate Model */
+            candidate_model?: string | null;
+            /** Absolute Latency Ms */
+            absolute_latency_ms?: number | null;
+            /** Absolute Cost Usd */
+            absolute_cost_usd?: number | string | null;
             /** Snapshot */
             snapshot: string;
             /** Baseline */
@@ -1251,6 +1293,14 @@ export interface components {
         };
         /** Schedule */
         Schedule: {
+            /** Baseline Model */
+            baseline_model?: string | null;
+            /** Candidate Model */
+            candidate_model?: string | null;
+            /** Absolute Latency Ms */
+            absolute_latency_ms?: number | null;
+            /** Absolute Cost Usd */
+            absolute_cost_usd?: number | string | null;
             /** Snapshot */
             snapshot: string;
             /** Baseline */
@@ -1273,6 +1323,21 @@ export interface components {
         };
         /** Settings */
         "Settings-Input": {
+            /**
+             * Stale Minutes
+             * @default 60
+             */
+            stale_minutes: number;
+            /**
+             * Backlog Seconds
+             * @default 300
+             */
+            backlog_seconds: number;
+            /**
+             * Cooldown Minutes
+             * @default 5
+             */
+            cooldown_minutes: number;
             /** Daily Usd */
             daily_usd?: number | string | null;
             /** Calls Per Minute */
@@ -1328,6 +1393,21 @@ export interface components {
         };
         /** Settings */
         "Settings-Output": {
+            /**
+             * Stale Minutes
+             * @default 60
+             */
+            stale_minutes: number;
+            /**
+             * Backlog Seconds
+             * @default 300
+             */
+            backlog_seconds: number;
+            /**
+             * Cooldown Minutes
+             * @default 5
+             */
+            cooldown_minutes: number;
             /** Daily Usd */
             daily_usd?: string | null;
             /** Calls Per Minute */
@@ -1400,6 +1480,8 @@ export interface components {
         };
         /** Submission */
         Submission: {
+            /** Model Revision */
+            model_revision?: string | null;
             /**
              * Token
              * Format: uuid
@@ -1423,6 +1505,33 @@ export interface components {
              * @enum {string}
              */
             status: "success" | "error" | "timeout" | "infrastructure";
+        };
+        /** Template */
+        Template: {
+            /** Template */
+            template: string;
+            /** Variables */
+            variables: {
+                [key: string]: "string" | "number" | "integer" | "boolean";
+            };
+            /** Rows */
+            rows: {
+                [key: string]: unknown;
+            }[];
+            /** Note */
+            note: string;
+            /** Previous */
+            previous?: string | null;
+            /**
+             * Consent
+             * @constant
+             */
+            consent: true;
+            /**
+             * Publish
+             * @default false
+             */
+            publish: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -1581,6 +1690,76 @@ export interface operations {
             path: {
                 project: string;
                 batch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_v1_projects__project__templates_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "idempotency-key"?: string | null;
+            };
+            path: {
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Template"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    spend_v1_projects__project__spend_get: {
+        parameters: {
+            query?: {
+                dimension?: "model" | "provider" | "prompt" | "environment" | "workflow";
+            };
+            header?: never;
+            path: {
+                project: string;
             };
             cookie?: never;
         };
@@ -1914,6 +2093,17 @@ export interface operations {
     listing_v1_projects__project__traces_get: {
         parameters: {
             query?: {
+                workflow?: string | null;
+                version?: string | null;
+                model?: string | null;
+                tool?: string | null;
+                tag?: string | null;
+                status?: ("running" | "success" | "error" | "incomplete" | "canceled" | "timeout") | null;
+                latency?: number | null;
+                minimum_usd?: number | string | null;
+                trace_id?: string | null;
+                thread_ref?: string | null;
+                score_below?: number | null;
                 start?: string | null;
                 end?: string | null;
                 before?: string | null;

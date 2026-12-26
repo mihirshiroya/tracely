@@ -50,3 +50,20 @@ def test_window_links():
     ).json()
     assert any(r["id"] == uid for r in rows)
     assert sum(r["traffic"] == "development" for r in rows) == last["volume"]
+
+
+def test_invocation_recovery():
+    from packages.domain.metrics import invocation_summary
+
+    summary = invocation_summary(
+        [
+            {"trace": "1", "invocation_id": "i", "status": "timeout", "attempt": 1},
+            {"trace": "1", "invocation_id": "i", "status": "success", "attempt": 2},
+        ]
+    )
+    assert (
+        summary["successful_invocations"]
+        == summary["invocations"]
+        == summary["failed_attempts"]
+        == 1
+    )

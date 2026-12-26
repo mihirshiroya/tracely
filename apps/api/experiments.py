@@ -1,3 +1,5 @@
+import hashlib
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -14,7 +16,16 @@ from packages.domain.gate import gate
 router = APIRouter()
 
 
+Revision = Annotated[str, Field(pattern="^[a-zA-Z0-9._:-]{1,100}$")]
+
+
 class Experiment(BaseModel):
+    baseline_model: Revision | None = None
+    candidate_model: Revision | None = None
+    absolute_latency_ms: int | None = Field(default=None, ge=0, le=86400000)
+    absolute_cost_usd: Decimal | None = Field(
+        default=None, ge=0, max_digits=24, decimal_places=12
+    )
     snapshot: str
     baseline: str = Field(pattern="^[0-9a-f]{40}$")
     candidate: str = Field(pattern="^[0-9a-f]{40}$")
@@ -24,6 +35,7 @@ class Experiment(BaseModel):
 
 
 class Submission(BaseModel):
+    model_revision: Revision | None = None
     token: UUID
     output: str | None = Field(None, max_length=4096)
     tools: list[str] | None = Field(None, max_length=100)
@@ -68,14 +80,21 @@ def create(
 
 
 def validate_config(data):
-    if data.candidate == data.baseline or data.budget < data.max_per_trial:
+    if (
+        (
+            data.candidate == data.baseline
+            and data.baseline_model == data.candidate_model
+        )
+        or data.budget < data.max_per_trial
+        or bool(data.baseline_model) != bool(data.candidate_model)
+    ):
         raise HTTPException(422)
 
 
 def enqueue(db, data, idempotency_key, schedule=None):
     validate_config(data)
     db.execute("select pg_advisory_xact_lock(hashtext(%s))", (str(idempotency_key),))
-    config = data.model_dump(mode="json")
+    config = data.model_dump(mode="json", exclude_none=True)
     if schedule:
         config["schedule"] = str(schedule)
     existing = db.execute(
@@ -83,7 +102,10 @@ def enqueue(db, data, idempotency_key, schedule=None):
         (idempotency_key,),
     ).fetchone()
     if existing:
-        if any(existing[1][k] != v for k, v in config.items()):
+        if any(
+            existing[1].get(k) != config.get(k)
+            for k in {*Experiment.model_fields, "schedule"}
+        ):
             raise HTTPException(409)
         return {"id": existing[0]}
     snapshot = db.execute(
@@ -99,6 +121,20 @@ def enqueue(db, data, idempotency_key, schedule=None):
     config["label_revision"] = db.execute(
         "select coalesce(max(revision),0) from prompt_history where label='production'"
     ).fetchone()[0]
+    config["exploratory"] = (
+        not data.baseline_model
+        or (
+            data.baseline != data.candidate
+            and data.baseline_model != data.candidate_model
+        )
+        or any(
+            v and v.lower().endswith(("latest", "preview"))
+            for v in (data.baseline_model, data.candidate_model)
+        )
+    )
+    config["manifest_digest"] = hashlib.sha256(
+        json.dumps(config, sort_keys=True).encode()
+    ).hexdigest()
     uid = db.execute(
         "insert into experiments(trigger_id,manifest,total) values(%s,%s,%s) returning id",
         (idempotency_key, Jsonb(config), snapshot[0] * 2 * data.repetitions),
@@ -164,6 +200,7 @@ def claim(uid: UUID, request: Request):
         "input": case["input"],
         "fixture": case.get("tool"),
         "revision": config[variant],
+        "model_revision": config.get(variant + "_model"),
         "repetition": rep,
         "maximum": str(maximum),
     }
@@ -178,13 +215,16 @@ def submit(uid: UUID, request: Request, data: Submission):
 def record(db, uid, data):
     config, state, spent, reserved, total = lock(db, uid)
     row = db.execute(
-        "select case_id,result from trials where experiment=%s and token=%s",
+        "select case_id,result,variant from trials where experiment=%s and token=%s",
         (uid, data.token),
     ).fetchone()
     if not row:
         raise HTTPException(404)
     if row[1]:
         return public_result(row[1])
+    required = config.get(row[2] + "_model")
+    if required and data.status == "success" and required != data.model_revision:
+        raise HTTPException(409)
     maximum = Decimal(config["max_per_trial"])
     if data.usd > maximum or state != "running":
         raise HTTPException(409)
@@ -193,6 +233,8 @@ def record(db, uid, data):
         (row[0], config["snapshot"]),
     ).fetchone()[0]
     result = evaluate(case, data.output, data.tools)
+    if data.model_revision:
+        result["model_revision"] = data.model_revision
     if data.usage:
         result["usage"] = data.usage
     if data.output is not None:
@@ -233,7 +275,14 @@ def record(db, uid, data):
             "candidate",
             total // (2 * config["repetitions"]),
             config["repetitions"],
+            absolute_latency_ms=config.get("absolute_latency_ms"),
+            absolute_cost_usd=config.get("absolute_cost_usd"),
         )
+        if config.get("exploratory") and gate_result["decision"] == "pass":
+            gate_result.update(
+                decision="inconclusive",
+                reason="exploratory comparison or unpinned model",
+            )
         report = {"provider": "customer", **config, "gate": gate_result}
         db.execute(
             "insert into runs(id,snapshot,report) values(%s,%s,%s)",

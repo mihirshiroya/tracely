@@ -7,8 +7,9 @@ import os
 import smtplib
 import socket
 import ssl
+from datetime import timedelta
 from email.message import EmailMessage
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -85,7 +86,19 @@ def dispatch(project):
             "id": str(uid),
             "time": observed.isoformat(),
             "state": state,
-            "path": "/?errors=1",
+            "path": "/?"
+            + urlencode(
+                {
+                    "project": project,
+                    "from": (observed - timedelta(minutes=10)).isoformat(),
+                    "until": observed.isoformat(),
+                    **(
+                        {"errors": "1"}
+                        if state.split()[0] in ("open", "resolved", "tool_failures")
+                        else {}
+                    ),
+                }
+            ),
         }
     ).encode()
     try:

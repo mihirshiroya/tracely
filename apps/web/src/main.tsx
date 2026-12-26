@@ -1,3 +1,4 @@
+import { TraceFilters, criteria } from "./TraceFilters";
 import { Sampling } from "./Settings";
 import { Settings, Payload } from "./Settings";
 import { selected, project, switchProject } from "./project";
@@ -6,7 +7,7 @@ import { Operations } from "./Operations";
 import { Review } from "./Review";
 import { Lab, TraceCase } from "./Lab";
 import { Metrics } from "./Metrics";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   QueryClient,
@@ -88,6 +89,9 @@ function App() {
     refetchOnWindowFocus: false,
   });
   const active = account.data?.projects.find((p) => p.id === selected);
+  useEffect(() => {
+    if (active) sessionStorage.setItem("project", active.id);
+  }, [active]);
   const role = active?.role || "";
   const [name, rename] = useState("");
   const [error, fail] = useState("");
@@ -102,8 +106,11 @@ function App() {
           end: params.get("until")!,
         }).toString()
       : "";
+  const advanced = new URLSearchParams(
+    Array.from(params).filter(([k]) => criteria.includes(k)),
+  ).toString();
   const data = useQuery<Trace[]>({
-    queryKey: ["traces", role, page, hours, slice],
+    queryKey: ["traces", role, page, hours, slice, advanced],
     enabled: !!role,
     queryFn: () =>
       api(
@@ -111,7 +118,9 @@ function App() {
           "/traces?" +
           (slice ||
             "start=" + new Date(Date.now() - hours * 3600000).toISOString()) +
-          page,
+          page +
+          "&" +
+          advanced,
       ),
     refetchInterval: 15000,
   });
@@ -397,6 +406,20 @@ function App() {
                 )}
               </details>
             )}
+            <TraceFilters
+              params={params}
+              apply={(p) => {
+                seek("");
+                set(p);
+              }}
+              review={role !== "viewer"}
+            />
+            {data.dataUpdatedAt > 0 && (
+              <small>
+                Last refresh{" "}
+                {new Date(data.dataUpdatedAt).toISOString().slice(11, 19)} UTC
+              </small>
+            )}
             <div className="tools">
               <input
                 aria-label="Search"
@@ -431,7 +454,12 @@ function App() {
               )}
             </div>
             {data.isError ? (
-              <p role="alert">{data.error.message}</p>
+              <p role="alert">
+                {data.error.message}{" "}
+                <button onClick={() => data.refetch()}>
+                  Retry trace query
+                </button>
+              </p>
             ) : data.isPending ? (
               <p>Loading…</p>
             ) : !trace ? (

@@ -82,3 +82,38 @@ def test_multi_signal_incidents():
             "select count(*) from incidents where state='open'"
         ).fetchone() == (3,)
         assert db.execute("select count(*) from deliveries").fetchone() == (3,)
+
+
+def test_queue_age_and_stale_timeout():
+    from uuid import uuid4
+
+    from apps.api.access import scoped
+    from packages.domain.alerts import maintain
+    from tests.test_operations import project
+
+    c = login()
+    path = project(c)
+    c.put(
+        path + "/settings", json={"stale_minutes": 5, "backlog_seconds": 30}
+    ).raise_for_status()
+    with scoped(path.split("/")[-1]) as db:
+        uid = uuid4()
+        db.execute("insert into trace_registry(trace,started) values(%s,now())", (uid,))
+        db.execute(
+            """insert into spans(trace,id,data,updated_at) values(%s,%s,'{"status":"running"}',now()-interval '6 minutes')""",
+            (uid, uid),
+        )
+        db.execute(
+            """insert into jobs(batch,digest,body,attempts,created) values(%s,'fixture','[]',5,now()-interval '1 minute')""",
+            (uid,),
+        )
+        maintain(db)
+        maintain(db)
+        assert (
+            db.execute("select data->>'status' from spans").fetchone()[0]
+            == "incomplete"
+        )
+        assert db.execute(
+            "select state from incidents where signal='queue_age'"
+        ).fetchall() == [("open",)]
+        assert db.execute("select count(*) from deliveries").fetchone()[0] == 1

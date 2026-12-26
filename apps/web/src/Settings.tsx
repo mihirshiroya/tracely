@@ -4,6 +4,9 @@ import { api } from "./main";
 import { project } from "./project";
 
 const labels = {
+  stale_minutes: "Mark running requests incomplete after (minutes)",
+  backlog_seconds: "Alert on queue age (seconds)",
+  cooldown_minutes: "Notification cooldown (minutes)",
   metadata_days: "Metadata days (1–30)",
   content_days: "Content days (1–7)",
   quota: "Batch limit per minute",
