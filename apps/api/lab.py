@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from apps.api.access import authorize, scoped
+from packages.domain.runs import compare
 
 router = APIRouter(prefix="/v1/projects/{project}")
 
@@ -62,3 +63,25 @@ def read(project: str, uid: str, request: Request):
         if not row:
             raise HTTPException(404)
         return row[0]
+
+
+@router.post("/snapshots/{uid}/runs/{candidate}")
+def run(
+    project: str, uid: str, request: Request, candidate: Literal["broken", "fixed"]
+):
+    authorize(request, project, "engineer")
+    manifest = read(project, uid, request)
+    run_id = fingerprint([uid, candidate, "refund-v1"])
+    with scoped(project) as db:
+        db.execute("select pg_advisory_xact_lock(hashtext(%s))", (run_id,))
+        existing = db.execute(
+            "select report from runs where id=%s", (run_id,)
+        ).fetchone()
+        if existing:
+            return existing[0]
+        report = {"id": run_id, **compare(manifest, candidate)}
+        db.execute(
+            "insert into runs(id,snapshot,report) values(%s,%s,%s)",
+            (run_id, uid, Jsonb(report)),
+        )
+    return report

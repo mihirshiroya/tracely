@@ -1,3 +1,4 @@
+import { Compare } from "./Compare";
 import { useState } from "react";
 import { api } from "./main";
 const base = "/v1/projects/demo";
@@ -51,6 +52,7 @@ export function Lab() {
           Snapshot · <code>{id}</code>
         </p>
       )}
+      {id && <Compare key={id} id={id} />}
     </details>
   );
 }
