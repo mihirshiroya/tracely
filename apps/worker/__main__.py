@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 from apps.api.access import connect, scoped
 from apps.api.privacy import sample
 from apps.worker.delivery import dispatch
+from apps.worker.schedule import due
 from packages.domain.alerts import maintain
 
 
@@ -55,6 +56,7 @@ if __name__ == "__main__":
             busy = False
             for (project,) in projects:
                 if maintenance:
+                    due(project)
                     with scoped(project) as db:
                         maintain(db)
                         sample(db, project)

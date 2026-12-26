@@ -21,6 +21,20 @@ export function Releases({ admin }: { admin: boolean }) {
     queryKey: ["history"],
     queryFn: () => api(base + "/experiments"),
   });
+  const [recurring, repeat] = useState(false);
+  const schedules = useQuery<
+    {
+      id: string;
+      next_run: string;
+      interval_hours: number;
+      config: { budget: string };
+      last_run: string | null;
+    }[]
+  >({
+    queryKey: ["schedules"],
+    enabled: admin,
+    queryFn: () => api(base + "/schedules"),
+  });
   const versions = useQuery<Version[]>({
     queryKey: ["snapshots"],
     queryFn: () => api(base + "/snapshots"),
@@ -175,6 +189,16 @@ export function Releases({ admin }: { admin: boolean }) {
               e.preventDefault();
               const fields = Object.fromEntries(new FormData(e.currentTarget));
               perform(async () => {
+                if (admin && recurring) {
+                  await api(base + "/schedules", "POST", {
+                    ...fields,
+                    start: String(fields.start) + "Z",
+                    snapshot,
+                  });
+                  report("Schedule created");
+                  await schedules.refetch();
+                  return;
+                }
                 const result = await api(
                   base + "/experiments",
                   "POST",
@@ -211,9 +235,74 @@ export function Releases({ admin }: { admin: boolean }) {
               Maximum per trial USD
               <input name="max_per_trial" required />
             </label>
-            <button disabled={pending}>Queue comparison</button>
+            {admin && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={recurring}
+                  onChange={(e) => repeat(e.target.checked)}
+                />{" "}
+                Schedule recurring runs
+              </label>
+            )}
+            {admin && recurring && (
+              <>
+                <label>
+                  First run UTC
+                  <input type="datetime-local" name="start" required />
+                </label>
+                <label>
+                  Repeat every (hours)
+                  <input
+                    type="number"
+                    name="interval_hours"
+                    required
+                    min={1}
+                    max={8760}
+                    defaultValue={24}
+                  />
+                </label>
+                <p>The budget applies separately to each scheduled run.</p>
+              </>
+            )}
+            <button disabled={pending}>
+              {admin && recurring ? "Create schedule" : "Queue comparison"}
+            </button>
           </form>
         </>
+      )}
+      {admin && (
+        <details>
+          <summary>Active schedules</summary>
+          {schedules.isError ? (
+            <p>Schedules unavailable</p>
+          ) : !schedules.data?.length ? (
+            <p>No active schedules</p>
+          ) : (
+            schedules.data.map((s) => (
+              <section key={s.id}>
+                Next {s.next_run} · Every {s.interval_hours} hours · USD{" "}
+                {s.config.budget} per run
+                {s.last_run && (
+                  <button onClick={() => track(s.last_run!)}>
+                    View last run
+                  </button>
+                )}
+                <button
+                  disabled={pending}
+                  onClick={() =>
+                    perform(async () => {
+                      await api(base + "/schedules/" + s.id, "DELETE");
+                      await schedules.refetch();
+                    })
+                  }
+                >
+                  Stop schedule
+                </button>
+              </section>
+            ))
+          )}
+        </details>
       )}
       <select
         aria-label="Recent comparisons"

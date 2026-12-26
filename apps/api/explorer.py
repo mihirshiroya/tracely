@@ -208,6 +208,7 @@ def export(project: str, request: Request):
 def delete(project: str, uid: UUID, request: Request):
     actor = authorize(request, project, "admin")
     with scoped(project) as db:
+        db.execute("select pg_advisory_xact_lock(7,hashtext(%s))", (project,))
         db.execute("select pg_advisory_xact_lock(hashtext(%s))", (str(uid),))
         if not db.execute(
             "delete from spans where trace=%s returning id", (uid,)

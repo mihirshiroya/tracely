@@ -57,3 +57,9 @@ Delivery history is local by default. Optional environment configuration binds o
 ## Before pushing
 
 Commit locally, stop the development stack with `docker compose stop`, then run `scripts/prepush.sh` on Linux with Chromium installed. It builds an archive of HEAD in a temporary sibling directory, installs from both lockfiles, migrates a disposable PostgreSQL database, builds and tests the app, compares generated types, checks the gate and runs the Chromium journey including axe. It removes its own temporary files and volumes on exit. Run `make dev` to start your original stack again. Push only the checked commit and verify its GitHub Actions result.
+
+## Recurring evaluations
+
+An admin can select a frozen snapshot under **Datasets, prompts and release checks**, enable **Schedule recurring runs**, and set the first UTC time and hourly interval. Each run has its own budget. The worker checks once a minute. After downtime it combines missed ticks into one run and keeps the original cadence. Stopping a schedule leaves already queued runs intact. Deleting the source of a derived snapshot prevents further runs.
+
+Use a runner-scoped client with `packages.runner.customer.work_pending(client, workflow)` to process a batch of available runs for that project. Only supply a trusted local workflow and allowlisted revisions. No customer code is uploaded or executed by the monitoring service.

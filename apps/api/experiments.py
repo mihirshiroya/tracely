@@ -1,10 +1,11 @@
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from apps.api.access import authorize, resolve, scoped
 from packages.domain.checks import evaluate
@@ -54,43 +55,52 @@ def create(
     idempotency_key: Annotated[UUID, Header()],
 ):
     access(project, request)
+    with scoped(project) as db:
+        db.execute("select pg_advisory_xact_lock(7,hashtext(%s))", (project,))
+        return enqueue(db, data, idempotency_key)
+
+
+def validate_config(data):
     if data.candidate == data.baseline or data.budget < data.max_per_trial:
         raise HTTPException(422)
-    with scoped(project) as db:
-        db.execute(
-            "select pg_advisory_xact_lock(hashtext(%s))", (str(idempotency_key),)
-        )
-        config = data.model_dump(mode="json")
-        existing = db.execute(
-            "select id,manifest from experiments where trigger_id=%s",
-            (idempotency_key,),
-        ).fetchone()
-        if existing:
-            if any(existing[1][k] != v for k, v in config.items()):
-                raise HTTPException(409)
-            return {"id": existing[0]}
-        snapshot = db.execute(
-            "select jsonb_array_length(manifest->'cases') from snapshots where id=%s",
-            (data.snapshot,),
-        ).fetchone()
-        if snapshot and snapshot[0] is None:
-            raise HTTPException(410)
-        if not snapshot:
-            raise HTTPException(404)
-        config["evaluator"] = "checks-v1"
-        config["gate"] = "paired-v1"
-        config["label_revision"] = db.execute(
-            "select coalesce(max(revision),0) from prompt_history where label='production'"
-        ).fetchone()[0]
-        uid = db.execute(
-            "insert into experiments(trigger_id,manifest,total) values(%s,%s,%s) returning id",
-            (idempotency_key, Jsonb(config), snapshot[0] * 2 * data.repetitions),
-        ).fetchone()[0]
-        db.execute(
-            """insert into trials(experiment,case_id,variant,repetition)
-        select %s,i,v,r from generate_series(0,%s) i cross join unnest(array['baseline','candidate']) v cross join generate_series(0,%s) r""",
-            (uid, snapshot[0] - 1, data.repetitions - 1),
-        )
+
+
+def enqueue(db, data, idempotency_key, schedule=None):
+    validate_config(data)
+    db.execute("select pg_advisory_xact_lock(hashtext(%s))", (str(idempotency_key),))
+    config = data.model_dump(mode="json")
+    if schedule:
+        config["schedule"] = str(schedule)
+    existing = db.execute(
+        "select id,manifest from experiments where trigger_id=%s",
+        (idempotency_key,),
+    ).fetchone()
+    if existing:
+        if any(existing[1][k] != v for k, v in config.items()):
+            raise HTTPException(409)
+        return {"id": existing[0]}
+    snapshot = db.execute(
+        "select jsonb_array_length(manifest->'cases') from snapshots where id=%s",
+        (data.snapshot,),
+    ).fetchone()
+    if snapshot and snapshot[0] is None:
+        raise HTTPException(410)
+    if not snapshot:
+        raise HTTPException(404)
+    config["evaluator"] = "checks-v1"
+    config["gate"] = "paired-v1"
+    config["label_revision"] = db.execute(
+        "select coalesce(max(revision),0) from prompt_history where label='production'"
+    ).fetchone()[0]
+    uid = db.execute(
+        "insert into experiments(trigger_id,manifest,total) values(%s,%s,%s) returning id",
+        (idempotency_key, Jsonb(config), snapshot[0] * 2 * data.repetitions),
+    ).fetchone()[0]
+    db.execute(
+        """insert into trials(experiment,case_id,variant,repetition)
+    select %s,i,v,r from generate_series(0,%s) i cross join unnest(array['baseline','candidate']) v cross join generate_series(0,%s) r""",
+        (uid, snapshot[0] - 1, data.repetitions - 1),
+    )
     return {"id": uid}
 
 
@@ -309,3 +319,71 @@ def resume(project: str, uid: UUID, request: Request, approval: Budget):
             (actor, f"approve budget {uid} USD {approval.maximum}"),
         )
     return {"state": "queued"}
+
+
+class Schedule(Experiment):
+    start: AwareDatetime
+    interval_hours: int = Field(ge=1, le=8760)
+
+
+@router.post("/v1/projects/{project}/schedules")
+def schedule(project: str, request: Request, data: Schedule):
+    actor = authorize(request, project, "admin")
+    validate_config(data)
+    if data.start <= datetime.now(UTC) or data.start.year > 9997:
+        raise HTTPException(422)
+    with scoped(project) as db:
+        if not db.execute(
+            "select 1 from snapshots where id=%s and manifest ? 'cases'",
+            (data.snapshot,),
+        ).fetchone():
+            raise HTTPException(404)
+        config = data.model_dump(mode="json", exclude={"start", "interval_hours"})
+        uid = db.execute(
+            "insert into schedules(config,next_run,interval_hours) values(%s,%s,%s) returning id",
+            (Jsonb(config), data.start, data.interval_hours),
+        ).fetchone()[0]
+        db.execute(
+            "insert into audit(actor,action) values(%s,%s)",
+            (actor, f"create schedule {uid}"),
+        )
+    return {"id": uid}
+
+
+@router.get("/v1/projects/{project}/schedules")
+def schedules(project: str, request: Request):
+    authorize(request, project, "admin")
+    with scoped(project) as db:
+        return [
+            row[0]
+            for row in db.execute(
+                "select to_jsonb(s) from schedules s where enabled order by next_run"
+            )
+        ]
+
+
+@router.delete("/v1/projects/{project}/schedules/{uid}")
+def disable(project: str, uid: UUID, request: Request):
+    actor = authorize(request, project, "admin")
+    with scoped(project) as db:
+        if not db.execute(
+            "update schedules set enabled=false where id=%s and enabled returning id",
+            (uid,),
+        ).fetchone():
+            raise HTTPException(404)
+        db.execute(
+            "insert into audit(actor,action) values(%s,%s)",
+            (actor, f"disable schedule {uid}"),
+        )
+    return {"enabled": False}
+
+
+@router.get("/v1/runner/pending")
+def pending(request: Request):
+    with scoped(machine(request, "runner")) as db:
+        return [
+            row[0]
+            for row in db.execute("""select e.id from experiments e where e.state in ('queued','running')
+            and exists(select 1 from trials t where t.experiment=e.id and t.token is null)
+            order by e.created limit 50""")
+        ]

@@ -29,3 +29,9 @@ def work(client, experiment, workflow):
                 if attempt == 2:
                     raise
                 time.sleep(0.25 * 2**attempt)
+
+
+def work_pending(client, workflow):
+    """Run one batch of available experiments using a customer-supplied callback."""
+    ids = client.get("/v1/runner/pending").raise_for_status().json()
+    return {uid: work(client, uid, workflow) for uid in ids}
