@@ -1,3 +1,4 @@
+import { Metrics } from "./Metrics";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -93,6 +94,11 @@ function App() {
         ) : (
           <>
             <h1>Trace explorer</h1>
+            <Metrics
+              filter={(v) => {
+                set({ q: v });
+              }}
+            />
             {role === "admin" && (
               <details>
                 <summary>Connect Python SDK</summary>

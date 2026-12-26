@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request
 
 from apps.api.access import authorize, scoped
+from packages.domain.metrics import cost, summarize
 
 router = APIRouter()
 
@@ -19,6 +20,7 @@ def traces(project):
                     "status": "success",
                     "duration_ms": 510,
                     "traffic": "demo",
+                    "usd": str(cost(**data["usage"])),
                     "spans": [
                         {
                             "name": s["name"],
@@ -54,3 +56,13 @@ def detail(project: str, uid: str, request: Request):
         if t["id"] == uid:
             return t
     raise HTTPException(404)
+
+
+@router.get("/v1/projects/{project}/metrics")
+def metrics(project: str, request: Request):
+    authorize(request, project)
+    rows = traces(project)
+    return {
+        scope: summarize([r for r in rows if r["traffic"] == scope])
+        for scope in ("demo", "development")
+    }
