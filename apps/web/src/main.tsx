@@ -1,3 +1,4 @@
+import { Review } from "./Review";
 import { Lab } from "./Lab";
 import { Metrics } from "./Metrics";
 import { useState } from "react";
@@ -184,6 +185,7 @@ function App() {
                   <code>{trace.id}</code>
                   {trace.id === "refund" &&
                     ["engineer", "admin"].includes(role) && <Lab />}
+                  {trace.id === "refund" && role !== "viewer" && <Review />}
                   <h3>Waterfall · {duration(trace.duration_ms)}</h3>
                   {trace.spans.map((s, i) => (
                     <details key={i}>

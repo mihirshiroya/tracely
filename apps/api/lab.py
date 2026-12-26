@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from apps.api.access import authorize, scoped
+from packages.domain.judge import score
 from packages.domain.runs import compare
 
 router = APIRouter(prefix="/v1/projects/{project}")
@@ -85,3 +86,34 @@ def run(
             (run_id, uid, Jsonb(report)),
         )
     return report
+
+
+@router.get("/review")
+def review(project: str, request: Request):
+    authorize(request, project, "reviewer")
+    if project != "demo":
+        raise HTTPException(404)
+    evidence = {"policy": "Refunds require a confirmed order."}
+    with scoped(project) as db:
+        claim = db.execute(
+            "select payload->'claims'->0->>'text' from demo where name='refund'"
+        ).fetchone()[0]
+    return {
+        "claim": claim,
+        "evidence": evidence,
+        **score([{"label": "unsupported"}], evidence),
+    }
+
+
+@router.post("/review/{decision}")
+def decide(
+    project: str, request: Request, decision: Literal["confirm", "overturn", "abstain"]
+):
+    actor = authorize(request, project, "reviewer")
+    review(project, request)
+    with scoped(project) as db:
+        db.execute(
+            "insert into reviews(actor,rubric,decision) values(%s,'refund-v1',%s)",
+            (actor, decision),
+        )
+    return {"decision": decision}
