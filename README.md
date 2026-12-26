@@ -63,3 +63,9 @@ Commit locally, stop the development stack with `docker compose stop`, then run 
 An admin can select a frozen snapshot under **Datasets, prompts and release checks**, enable **Schedule recurring runs**, and set the first UTC time and hourly interval. Each run has its own budget. The worker checks once a minute. After downtime it combines missed ticks into one run and keeps the original cadence. Stopping a schedule leaves already queued runs intact. Deleting the source of a derived snapshot prevents further runs.
 
 Use a runner-scoped client with `packages.runner.customer.work_pending(client, workflow)` to process a batch of available runs for that project. Only supply a trusted local workflow and allowlisted revisions. No customer code is uploaded or executed by the monitoring service.
+
+### Framework correlation
+
+The optional SDK callbacks are tested on Python 3.12 with langchain-core 1.9.6 and langgraph 1.3.6. Handlers sharing one Monitor deduplicate run IDs. Supply thread_id and checkpoint_id in callback metadata when available. The SDK exports keyed references for those fields and langgraph_node. References change when the ingestion key rotates. The trace detail view shows these references and langgraph_step.
+
+For joins, supply tracely_links in callback metadata as a list of up to 32 predecessor run UUIDs. The SDK keeps the framework parent separately. A failed sibling followed by the same node in the same step and checkpoint is treated as a retry. This inference can be ambiguous for simultaneous failures of identical parallel branches.

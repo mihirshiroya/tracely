@@ -1,9 +1,11 @@
 """Optional LangChain and LangGraph callbacks. Inputs and outputs are never retained."""
 
+import hmac
 import time
 from datetime import UTC, datetime
 from queue import Full
 from threading import RLock
+from uuid import UUID, uuid4
 
 from langchain_core.callbacks import BaseCallbackHandler
 
@@ -14,9 +16,50 @@ class TraceHandler(BaseCallbackHandler):
 
     def __init__(self, monitor):
         self.monitor = monitor
-        self.active: dict = {}
-        self.finished: dict = {}
-        self.lock = RLock()
+        # A framework may register handlers at both graph and model level.
+        self.active, self.finished, self.lock, self.secret = vars(monitor).setdefault(
+            "_callback_state", ({}, {}, RLock(), monitor.key.encode() or uuid4().bytes)
+        )
+
+    def _graph_metadata(self, item, parent, metadata):
+        for key, field in (
+            ("langgraph_node", "node_ref"),
+            ("thread_id", "thread_ref"),
+            ("checkpoint_id", "checkpoint_ref"),
+        ):
+            value = metadata.get(key)
+            if isinstance(value, (str, int, UUID)) and value != "":
+                item[field] = hmac.digest(
+                    self.secret, f"tracely/{key}/{value}".encode(), "sha256"
+                )[:16].hex()
+        if "node_ref" not in item:
+            return
+        # Group sibling retries within a superstep. A later loop is a new invocation.
+        step = metadata.get("langgraph_step")
+        if type(step) is int and 0 <= step < 2**31:
+            item["graph_step"] = step
+        if parent and parent.get("node_ref") != item["node_ref"]:
+            groups = parent.setdefault("_groups", {})
+            group = (
+                item["node_ref"],
+                item.get("graph_step"),
+                item.get("checkpoint_ref"),
+            )
+            if group in groups or len(groups) < 4096:
+                invocation, count = groups.pop(group, (str(uuid4()), 0))
+                item["_retry"] = (groups, group)
+                item.update(invocation_id=invocation, attempt=count + 1)
+        links = metadata.get("tracely_links")
+        if isinstance(links, (tuple, list)):
+            valid = []
+            for link in links[:32]:
+                try:
+                    ref = str(UUID(str(link)))
+                except ValueError:
+                    continue
+                if ref not in (item["id"], item["parent"]) and ref not in valid:
+                    valid.append(ref)
+            item["links"] = valid
 
     def _start(self, kind, run_id, parent_run_id, metadata):
         with self.lock:
@@ -43,6 +86,9 @@ class TraceHandler(BaseCallbackHandler):
                 else 0,
                 "start": now,
             }
+
+            if kind in ("workflow", "graph") and metadata:
+                self._graph_metadata(self.active[run_id], parent, metadata)
 
     def on_chain_start(
         self, serialized, inputs, *, run_id, parent_run_id=None, metadata=None, **kwargs
@@ -82,6 +128,12 @@ class TraceHandler(BaseCallbackHandler):
             item = self.active.pop(run_id, None)
             if not item:
                 return
+            retry = item.pop("_retry", None)
+            if retry and status in ("error", "timeout"):
+                groups, group = retry
+                if len(groups) < 4096:
+                    groups[group] = item["invocation_id"], item["attempt"]
+            item.pop("_groups", None)
             self.finished[run_id] = True
             if len(self.finished) > 4096:
                 self.finished.pop(next(iter(self.finished)))

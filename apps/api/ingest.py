@@ -35,6 +35,18 @@ class Span(BaseModel):
     content: dict[str, str] | None = None
     root_start: AwareDatetime | None = None
     invocation_id: UUID | None = None
+    node_ref: str | None = Field(
+        default=None, pattern="^[a-f0-9]{32}$", exclude_if=lambda value: value is None
+    )
+    thread_ref: str | None = Field(
+        default=None, pattern="^[a-f0-9]{32}$", exclude_if=lambda value: value is None
+    )
+    checkpoint_ref: str | None = Field(
+        default=None, pattern="^[a-f0-9]{32}$", exclude_if=lambda value: value is None
+    )
+    graph_step: int | None = Field(
+        default=None, ge=0, lt=2**31, exclude_if=lambda value: value is None
+    )
     links: list[UUID] = Field(default_factory=list, max_length=32)
     first_token_ms: int | None = Field(default=None, ge=0, le=86400000)
     release_sha: str | None = Field(default=None, pattern="^[a-f0-9]{40}$")

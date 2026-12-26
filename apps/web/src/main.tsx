@@ -44,6 +44,11 @@ type Span = {
   relationship?: string;
   attempt_usd?: string;
   attempt?: number;
+  graph_step?: number;
+  thread_ref?: string;
+  checkpoint_ref?: string;
+  node_ref?: string;
+  links?: string[];
   first_token_ms?: number;
 };
 type Trace = Span & {
@@ -472,6 +477,23 @@ function App() {
                           ? "Approved content"
                           : "Content capture disabled"}
                       </p>
+                      {(s.node_ref || s.thread_ref || s.checkpoint_ref) && (
+                        <p style={{ overflowWrap: "anywhere" }}>
+                          {s.node_ref && (
+                            <>
+                              Node {s.node_ref} · Attempt {s.attempt ?? 1}{" "}
+                            </>
+                          )}
+                          {s.graph_step != null && <>· Step {s.graph_step} </>}
+                          {s.thread_ref && <>· Thread {s.thread_ref} </>}
+                          {s.checkpoint_ref && (
+                            <>· Checkpoint {s.checkpoint_ref}</>
+                          )}
+                        </p>
+                      )}
+                      {s.links?.map((id) => (
+                        <p key={id}>Linked span {id}</p>
+                      ))}
                       {s.captured && role !== "viewer" && (
                         <Payload
                           key={trace.id + s.id}
