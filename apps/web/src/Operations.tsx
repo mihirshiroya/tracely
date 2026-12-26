@@ -1,3 +1,4 @@
+import { project } from "./project";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "./main";
@@ -20,7 +21,7 @@ export function Operations({
   issued: (key: string) => void;
 }) {
   const [error, setError] = useState("");
-  const base = "/v1/projects/demo/";
+  const base = project + "/";
   const query = useQuery({
     queryKey: ["operations", admin],
     refetchInterval: 30000,
@@ -29,7 +30,7 @@ export function Operations({
         "tools",
         "models",
         "incidents",
-        ...(admin ? ["keys", "queue", "audit"] : []),
+        ...(admin ? ["keys", "queue", "audit", "deliveries"] : []),
       ];
       return Object.fromEntries(
         await Promise.all(
@@ -92,12 +93,46 @@ export function Operations({
               ))}
           {admin && (
             <>
+              <h3>Delivery history</h3>
+              <button
+                onClick={() =>
+                  api(base + "deliveries/test", "POST")
+                    .then(() => query.refetch())
+                    .catch((e) => setError(String(e)))
+                }
+              >
+                Queue test notification
+              </button>
+              {d.deliveries.map(
+                (row: {
+                  id: string;
+                  observed: string;
+                  state: string;
+                  status: string;
+                  channel: string;
+                }) => (
+                  <p key={row.id}>
+                    {row.observed} · {row.channel} · {row.state} · {row.status}
+                    {row.status === "failed" && (
+                      <button
+                        onClick={() =>
+                          api(base + "deliveries/" + row.id + "/retry", "POST")
+                            .then(() => query.refetch())
+                            .catch((e) => setError(String(e)))
+                        }
+                      >
+                        Retry delivery
+                      </button>
+                    )}
+                  </p>
+                ),
+              )}
               <h3>Processing</h3>
               <p>
                 {d.queue.pending} pending · {d.queue.dead} dead letters · oldest{" "}
                 {d.queue.oldest_seconds ?? "—"} s
               </p>
-              <a href="/api/v1/projects/demo/export" download="metadata.json">
+              <a href={"/api" + project + "/export"} download="metadata.json">
                 Download trace metadata
               </a>
               <h3>Active keys</h3>

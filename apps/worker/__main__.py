@@ -5,6 +5,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from apps.api.access import connect, scoped
+from apps.api.privacy import sample
+from apps.worker.delivery import dispatch
 from packages.domain.alerts import maintain
 
 
@@ -50,7 +52,9 @@ if __name__ == "__main__":
                 if time.monotonic() - last >= 60:
                     with scoped(project) as db:
                         maintain(db)
+                        sample(db, project)
                 process(project)
+                dispatch(project)
                 with scoped(project) as db:
                     db.execute(
                         "delete from jobs where body is null and created<now()-interval '48 hours'"

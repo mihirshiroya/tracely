@@ -41,3 +41,15 @@ with httpx.Client(base_url="http://localhost:8000",
 ```
 
 For CI set TRACELY_CI_KEY, then run `.venv/bin/python -m packages.runner.ci manifest.json TRIGGER_UUID`. Supply a stable UUID per trigger. The manifest has snapshot, baseline, candidate, repetitions, budget and max_per_trial fields. The CLI prints the status endpoint and polls while a separate runner completes the work. Exit codes are 0 for pass, 1 for fail and 2 for inconclusive or unavailable. A zero cost baseline yields an inconclusive comparison.
+
+## Identity and privacy
+
+Development roles are available on loopback when OIDC_ISSUER is empty. To integrate an OIDC provider, set OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and PUBLIC_ORIGIN in deployment settings. Use HTTPS and register PUBLIC_ORIGIN followed by /api/auth/callback as the exact redirect. Proxy /api to the API with the prefix stripped. Setting an issuer disables demo login. After signing in, copy the account ID. A trusted database operator can set ADMIN_SUBJECT to that ID and run `make bootstrap-admin` to assign the initial workspace administrator. Other account IDs can be invited through project settings.
+
+Run `make setup` before migration to initialize the local content encryption key. Keep CONTENT_KEY private. Losing this key prevents decryption. Content is off by default. Only pass pre-sanitized synthetic answer and evidence strings as approved_content to a monitored span after explicitly enabling capture. Automatic filtering is limited and cannot guarantee removal of arbitrary secrets. Access to payloads requires reviewer privileges and is audited. Disabling capture clears current payloads. The advisory sampler is separately opt-in and checks literal excerpts only. It never contacts a model or blocks deployment.
+
+Delivery history is local by default. Optional environment configuration binds one project using ALERT_PROJECT. For a signed webhook set ALERT_WEBHOOK to a public HTTPS endpoint on port 443 and supply ALERT_SIGNING_KEY privately. Verify the X-Tracely-Signature HMAC-SHA256 hex digest over the raw body and deduplicate Idempotency-Key values. For SMTP over TLS configure SMTP_HOST, ALERT_FROM and ALERT_TO with optional SMTP_USER and SMTP_PASSWORD. A test notification uses configured channels.
+
+## Database upgrades
+
+`make migrate` runs Alembic. The baseline adopts the original numbered SQL ledger. Add subsequent revisions under packages/db/alembic/versions. The runtime role must be separate from the operator executing migrations. The local Compose database is for synthetic tests only.

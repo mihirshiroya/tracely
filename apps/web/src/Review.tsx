@@ -1,8 +1,9 @@
+import { project } from "./project";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "./main";
 export function Review() {
-  const url = "/v1/projects/demo/review";
+  const url = project + "/review";
   const { data, isError } = useQuery({
     queryKey: ["review"],
     queryFn: () => api(url),

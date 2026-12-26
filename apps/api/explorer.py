@@ -202,5 +202,6 @@ def delete(project: str, uid: UUID, request: Request):
             "delete from spans where trace=%s returning id", (uid,)
         ).fetchone():
             raise HTTPException(404)
+        db.execute("delete from payloads where trace=%s", (uid,))
         db.execute("insert into deletions(trace) values(%s)", (uid,))
         db.execute("insert into audit(actor,action) values(%s,'delete')", (actor,))

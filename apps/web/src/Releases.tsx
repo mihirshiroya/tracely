@@ -1,3 +1,4 @@
+import { project } from "./project";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./main";
@@ -6,7 +7,7 @@ type Label = {
   revision: number;
   history: { revision: number; snapshot: string; actor: string }[];
 };
-const base = "/v1/projects/demo";
+const base = project;
 export function Releases({ admin }: { admin: boolean }) {
   const [text, edit] = useState("");
   const [format, choose] = useState("csv");

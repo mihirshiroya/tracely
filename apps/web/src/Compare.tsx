@@ -1,3 +1,4 @@
+import { project } from "./project";
 import { useState } from "react";
 import { api } from "./main";
 type Result = {
@@ -27,7 +28,7 @@ export function Compare({ id }: { id: string }) {
         <button
           key={v}
           onClick={() =>
-            api("/v1/projects/demo/snapshots/" + id + "/runs/" + v, "POST")
+            api(project + "/snapshots/" + id + "/runs/" + v, "POST")
               .then((r) => {
                 show(r);
                 fail("");

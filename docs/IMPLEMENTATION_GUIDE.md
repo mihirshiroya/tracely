@@ -30,3 +30,11 @@ The uploaded guide defines the scope. Each row points to an implementation incre
 ## Release constraints
 
 Use synthetic data only. The demo selects roles locally. Managed identity, infrastructure, provider accounts, spending limits, encryption, retention commitments and human review remain unresolved. The local synchronous database layer and SQL migration runner still need conversion to the specified async SQLAlchemy and Alembic workflow. See individual evidence files for feature gaps.
+
+## Follow-up implementation
+
+- 04f945e added timed trace windows, pricing coverage, replay receipts, framework callbacks, key administration and SDK context propagation.
+- c9b5cba added concurrent label promotion checks, case imports, customer-run experiments, CI polling, budget reservations and paired confidence intervals.
+- The identity and privacy update adds optional OIDC, project switching and invitations, encrypted approved content, local sampling, notification history, Alembic migrations and an automated accessibility check. The sampler is a deterministic literal matcher. The async SQLAlchemy path covers readiness and tenant connection management. Existing handlers also use synchronous psycopg.
+
+The original evidence describes earlier commits. Live cloud provider integration, real model dispatch and judge calibration, a managed secret store, environment-specific deployment, restore drills, full load qualification and independent signoffs remain outside the verified local workflow. Further engineering includes full span partitioning, rate history and aggregate rebuilds, framework checkpoint handling, external-provider reconciliation, configurable multi-signal alert rules, scheduling, organization lifecycle and a complete accessibility review.

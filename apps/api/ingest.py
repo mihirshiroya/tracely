@@ -9,8 +9,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError, model_validator
+from tracely.redact import sanitize
 
 from apps.api.access import resolve, scoped
+from apps.api.privacy import settings, store_payload
 
 router = APIRouter()
 
@@ -30,6 +32,7 @@ class Usage(BaseModel):
 
 
 class Span(BaseModel):
+    content: dict[str, str] | None = None
     root_start: AwareDatetime | None = None
     invocation_id: UUID | None = None
     links: list[UUID] = Field(default_factory=list, max_length=32)
@@ -90,6 +93,7 @@ def persist(project, batch, digest):
         old = db.execute(
             "select digest,receipt from jobs where batch=%s", (batch.id,)
         ).fetchone()
+        policy = settings(db)
         if old:
             if old[0] != digest:
                 raise HTTPException(409)
@@ -98,7 +102,7 @@ def persist(project, batch, digest):
             db.execute(
                 "select count(*) from jobs where created>now()-interval '1 minute'"
             ).fetchone()[0]
-            >= 300
+            >= policy.quota
         ):
             return JSONResponse({"error": "quota"}, 429, headers={"Retry-After": "60"})
         accepted = []
@@ -119,6 +123,7 @@ def persist(project, batch, digest):
                     {"error": "invalid_event", "event_index": index}, 422
                 )
             event = span.model_dump(mode="json")
+            content = sanitize(event.pop("content", None)) if policy.capture else {}
             signature = hashlib.sha256(span.model_dump_json().encode()).hexdigest()
             registered = db.execute(
                 "insert into trace_registry(trace,started) values(%s,%s) on conflict do nothing returning started",
@@ -139,6 +144,16 @@ def persist(project, batch, digest):
                 (span.trace, span.id, span.revision, signature),
             ).fetchone()
             if receipt:
+                if content:
+                    db.execute(
+                        "select pg_advisory_xact_lock(hashtext(%s))", (str(span.trace),)
+                    )
+                    if not db.execute(
+                        "select 1 from deletions where trace=%s", (span.trace,)
+                    ).fetchone():
+                        store_payload(db, project, span, content, policy.content_days)
+                        event["captured"] = True
+                db.execute("delete from assessments where trace=%s", (span.trace,))
                 accepted.append(event)
             elif (
                 db.execute(

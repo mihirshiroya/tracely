@@ -8,18 +8,6 @@ from psycopg.types.json import Jsonb
 
 with psycopg.connect(os.environ["DATABASE_URL"]) as db:
     match sys.argv[1]:
-        case "migrate":
-            from packages.db.migrations import migrate
-
-            db.execute(
-                "create table if not exists demo(name text primary key,payload jsonb not null)"
-            )
-            migrate(db)
-            db.execute("revoke update,delete on snapshots from runtime")
-            db.execute("revoke insert,update,delete on memberships from runtime")
-            db.execute(
-                "revoke update,delete on audit, reviews, runs, deletions, prompt_history from runtime"
-            )
         case "seed":
             db.execute(
                 "insert into demo values('refund',%s) on conflict(name) do update set payload=excluded.payload",
@@ -33,3 +21,22 @@ with psycopg.connect(os.environ["DATABASE_URL"]) as db:
             if db.info.dbname != "tracely_test":
                 sys.exit("Refusing non-test database")
             db.execute("truncate demo")
+        case "bootstrap":
+            import re
+
+            subject = os.environ.get("ADMIN_SUBJECT", "")
+            if not re.fullmatch(r"oidc:[0-9a-f]{64}", subject):
+                sys.exit("Set ADMIN_SUBJECT to an authenticated OIDC account ID")
+            db.execute(
+                "insert into projects(organization_id,id) values('primary','workspace') on conflict do nothing"
+            )
+            db.execute(
+                "insert into memberships(organization_id,project_id,subject,role) values('primary','workspace',%s,'admin') on conflict do nothing",
+                (subject,),
+            )
+            db.execute(
+                "insert into audit(organization_id,project_id,actor,action) values('primary','workspace',%s,'bootstrap admin')",
+                (subject,),
+            )
+        case _:
+            sys.exit("Unsupported command")

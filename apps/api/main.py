@@ -1,20 +1,35 @@
-import os
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
-import psycopg
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as HTTPError
 
 from apps.api.access import router
 from apps.api.author import router as author
 from apps.api.experiments import router as experiments
 from apps.api.explorer import router as explorer
+from apps.api.identity import router as auth
 from apps.api.ingest import router as ingest_router
 from apps.api.lab import router as lab
+from apps.api.privacy import router as privacy
+from packages.db.session import engine, transaction
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    database = engine()
+    app.state.database = database
+    try:
+        yield
+    finally:
+        await database.dispose()
+        del app.state.database
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 def failure(request: Request, status: int):
@@ -50,11 +65,14 @@ def live() -> dict[str, str]:
 
 
 @app.get("/ready")
-def ready() -> dict[str, str]:
+async def ready() -> dict[str, str]:
     try:
-        with psycopg.connect(os.environ["APP_URL"], connect_timeout=3) as db:
-            db.execute("select 1 from demo limit 1")
-    except psycopg.Error:
+        async with transaction(
+            getattr(app.state, "database", None) or engine(False)
+        ) as db:
+            await db.exec_driver_sql("select 1 from demo limit 1")
+            await db.exec_driver_sql("select 1 from trace_registry limit 1")
+    except SQLAlchemyError:
         raise HTTPException(503)
     return {"status": "ready"}
 
@@ -65,3 +83,5 @@ app.include_router(explorer)
 app.include_router(lab)
 app.include_router(author)
 app.include_router(experiments)
+app.include_router(auth)
+app.include_router(privacy)

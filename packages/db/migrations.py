@@ -14,6 +14,8 @@ def migrate(db):
     db.execute("grant select on demo to runtime")
     db.execute("create table if not exists migrations(name text primary key)")
     for file in sorted(Path("packages/db").glob("*.sql")):
+        if file.name > "016_advisory.sql":
+            raise RuntimeError("Put new upgrades in Alembic versions")
         if db.execute(
             "insert into migrations values(%s) on conflict do nothing returning name",
             (file.name,),

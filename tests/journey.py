@@ -15,7 +15,7 @@ with sync_playwright() as p:
     page.get_by_text("confirm", exact=True).click()
     page.get_by_text("Saved · confirm").wait_for()
     page.get_by_text("Save as a release test").click()
-    page.get_by_role("checkbox").check()
+    page.get_by_role("checkbox", name="Save this synthetic case", exact=False).check()
     page.get_by_text("Freeze snapshot").click()
     for variant, result in [("broken", "fail"), ("fixed", "pass")]:
         page.get_by_text(f"Run {variant} candidate").click()
@@ -31,4 +31,20 @@ with sync_playwright() as p:
     page.get_by_text("Models, tools and incidents", exact=False).click()
     page.get_by_text("Download trace metadata").wait_for()
     print("Verified dataset publication and administration")
+    from uuid import uuid4
+
+    team = "journey-" + uuid4().hex
+    page.get_by_text("Create project", exact=True).click()
+    page.get_by_label("Project name").fill(team)
+    page.get_by_text("Create and switch").click()
+    page.get_by_text("No matching requests.").wait_for()
+    assert not page.get_by_text("Refund request").count()
+    page.get_by_label("Project", exact=True).select_option("demo")
+    page.get_by_text("Refund request", exact=True).wait_for()
+    page.add_script_tag(path="node_modules/axe-core/axe.min.js")
+    violations = page.evaluate(
+        """async () => (await axe.run(document,{runOnly:{type:"tag", values:["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]}})).violations.map(v=>[v.id,v.nodes.map(n=>n.target)])"""
+    )
+    assert not violations, violations
+    print("Checked project switching and accessibility")
     b.close()

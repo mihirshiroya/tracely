@@ -48,3 +48,23 @@ def test_control_plane_isolation():
     with scoped("other") as db:
         assert not db.execute("select * from memberships").fetchall()
         assert not db.execute("select * from keys").fetchall()
+
+
+def test_pooled_tenants():
+    import asyncio
+
+    from packages.db.session import engine, transaction
+
+    async def check():
+        database = engine()
+        try:
+            for project in ["demo", "other", None, "demo", "other"]:
+                async with transaction(database, project) as connection:
+                    rows = await connection.exec_driver_sql(
+                        "select distinct project_id from memberships"
+                    )
+                    assert rows.fetchall() == ([("demo",)] if project == "demo" else [])
+        finally:
+            await database.dispose()
+
+    asyncio.run(check())

@@ -13,6 +13,8 @@ from uuid import UUID, uuid4
 
 import httpx
 
+from .redact import sanitize
+
 
 class Monitor:
     def __init__(self, url, key, capacity=512):
@@ -129,6 +131,7 @@ class Monitor:
         name,
         *,
         usage=None,
+        approved_content=None,
         attempt=1,
         invocation_id=None,
         links=(),
@@ -175,6 +178,7 @@ class Monitor:
                         "trace": trace,
                         "root_start": root_start,
                         "usage": clean,
+                        "content": sanitize(approved_content) or None,
                         "attempt": attempt if type(attempt) is int else 1,
                         "invocation_id": str(UUID(str(invocation_id)))
                         if invocation_id

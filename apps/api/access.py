@@ -28,6 +28,13 @@ def scoped(project):
 
 
 def origin(request):
+    if os.getenv("OIDC_ISSUER"):
+        if request.method != "GET" and (
+            not os.getenv("PUBLIC_ORIGIN")
+            or request.headers.get("origin") != os.getenv("PUBLIC_ORIGIN")
+        ):
+            raise HTTPException(403)
+        return
     if request.method != "GET" and request.headers.get("origin") not in (
         "http://localhost:5173",
         "https://localhost:5173",
@@ -43,16 +50,20 @@ def digest(token):
 @router.post("/dev/login/{role}")
 def login(role: str, request: Request, response: Response):
     origin(request)
-    if os.getenv("LOCAL_DEMO") != "1" or role not in roles:
+    if os.getenv("OIDC_ISSUER") or os.getenv("LOCAL_DEMO") != "1" or role not in roles:
         raise HTTPException(404)
+    session(response, "dev-" + role)
+    return {"role": role}
+
+
+def session(response, subject):
     token = secrets.token_urlsafe(32)
     with connect() as db:
         db.execute(
             "insert into sessions(token,subject) values(%s,%s)",
-            (digest(token), "dev-" + role),
+            (digest(token), subject),
         )
     response.set_cookie("sid", token, secure=True, httponly=True, samesite="strict")
-    return {"role": role}
 
 
 @router.post("/logout")
@@ -73,7 +84,7 @@ def authorize(request, project, minimum="viewer"):
             "select * from authorized_member(%s,%s)",
             (digest(request.cookies.get("sid", "")), project),
         ).fetchone()
-        if not row:
+        if not row or (os.getenv("OIDC_ISSUER") and not row[0].startswith("oidc:")):
             raise HTTPException(404)
         if roles.index(row[1]) < roles.index(minimum):
             raise HTTPException(403)

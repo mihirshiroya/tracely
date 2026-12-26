@@ -6,11 +6,14 @@ x-python: &python
   image: python:3.12.14-slim
   working_dir: /src
   volumes: ["./apps:/src/apps:ro","./packages:/src/packages:ro","./tests/fixtures:/src/tests/fixtures:ro","./.venv:/src/.venv:ro"]
-  environment:
+  environment: &appenv
+    ALERT_PROJECT: ${ALERT_PROJECT:-}
+    ALERT_WEBHOOK: ${ALERT_WEBHOOK:-}
+    SMTP_HOST: ${SMTP_HOST:-}
     APP_URL: postgresql://runtime:${APP_PASSWORD}@db/tracely_test
     KEY_PEPPER: ${KEY_PEPPER}
     LOCAL_DEMO: "1"
-    PYTHONPATH: /src/.venv/lib/python3.12/site-packages
+    PYTHONPATH: /src/.venv/lib/python3.12/site-packages:/src/packages/sdk-python
   depends_on:
     db: {condition: service_healthy}
 services:
@@ -27,13 +30,28 @@ services:
       retries: 20
   api:
     <<: *python
+    environment:
+      <<: *appenv
+      CONTENT_KEY: ${CONTENT_KEY:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
     command: python -m uvicorn apps.api.main:app --host 0.0.0.0 --no-access-log --reload --reload-dir apps/api
     ports: ["127.0.0.1:8000:8000"]
   worker:
     <<: *python
+    environment:
+      <<: *appenv
+      CONTENT_KEY: ${CONTENT_KEY:-}
+      ALERT_SIGNING_KEY: ${ALERT_SIGNING_KEY:-}
+      ALERT_TO: ${ALERT_TO:-}
+      ALERT_FROM: ${ALERT_FROM:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     command: python -m apps.worker
   provider:
-    environment: {PYTHONPATH: /src/.venv/lib/python3.12/site-packages}
+    environment: {PYTHONPATH: /src/.venv/lib/python3.12/site-packages:/src/packages/sdk-python}
     <<: *python
     command: python -m uvicorn apps.provider:provider --host 0.0.0.0 --no-access-log
   web:

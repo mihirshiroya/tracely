@@ -1,3 +1,4 @@
+import { project } from "./project";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./main";
 export function Metrics({
@@ -11,7 +12,8 @@ export function Metrics({
     queryKey: ["metrics", hours],
     queryFn: () =>
       api(
-        "/v1/projects/demo/metrics?start=" +
+        project +
+          "/metrics?start=" +
           new Date(Date.now() - hours * 3600000).toISOString(),
       ),
     refetchInterval: 15000,

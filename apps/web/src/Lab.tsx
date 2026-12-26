@@ -1,7 +1,8 @@
+import { project } from "./project";
 import { Compare } from "./Compare";
 import { useState } from "react";
 import { api } from "./main";
-const base = "/v1/projects/demo";
+const base = project;
 export function Lab() {
   const [prompt, edit] = useState("Verify {order} before promising a refund.");
   const [id, save] = useState("");

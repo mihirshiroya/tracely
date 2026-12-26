@@ -1,3 +1,6 @@
+import { Sampling } from "./Settings";
+import { Settings, Payload } from "./Settings";
+import { selected, project, switchProject } from "./project";
 import { Releases } from "./Releases";
 import { Operations } from "./Operations";
 import { Review } from "./Review";
@@ -31,6 +34,8 @@ export async function api(
   return r.json();
 }
 type Span = {
+  id: string;
+  captured?: boolean;
   name: string;
   kind: string;
   duration_ms: number | null;
@@ -52,11 +57,25 @@ type Trace = Span & {
   spans: Span[];
 };
 const cache = new QueryClient();
-const project = "/v1/projects/demo";
+type Session = {
+  subject: string | null;
+  invitations: [string, string][];
+  managed: boolean;
+  local: boolean;
+  projects: { id: string; organization: string; role: string }[];
+};
 const duration = (n: number | null) => (n === null ? "Unknown" : n + " ms");
 function App() {
   const [params, set] = useSearchParams();
-  const [role, change] = useState("");
+  const account = useQuery<Session>({
+    queryKey: ["session"],
+    queryFn: () => api("/session"),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const active = account.data?.projects.find((p) => p.id === selected);
+  const role = active?.role || "";
+  const [name, rename] = useState("");
   const [error, fail] = useState("");
   const [scope, choose] = useState("ingest");
   const [key, show] = useState("");
@@ -94,7 +113,7 @@ function App() {
       seek("");
       set({});
       show("");
-      change(r);
+      switchProject("demo");
       fail("");
     } catch (e) {
       fail(String(e));
@@ -104,13 +123,67 @@ function App() {
     <>
       <header>
         <strong>◈ Tracely</strong>
-        <span>Sandbox / Support</span>
-        <small>Local demo</small>
-        {role && <button onClick={() => session("")}>{role} · Sign out</button>}
+        {active && <span>{active.organization}</span>}
+        {!!account.data?.projects.length && (
+          <select
+            aria-label="Project"
+            value={active?.id || ""}
+            onChange={(e) => switchProject(e.target.value)}
+          >
+            {!active && (
+              <option value="" disabled>
+                Select project
+              </option>
+            )}
+            {account.data.projects.map((p) => (
+              <option value={p.id} key={p.id}>
+                {p.id}
+              </option>
+            ))}
+          </select>
+        )}
+        <small>
+          {account.data?.managed ? "Managed identity" : "Local demo"}
+        </small>
+        {account.data?.subject && (
+          <button onClick={() => session("")}>{role} · Sign out</button>
+        )}
       </header>
       <main>
         {error && <p role="alert">{error}</p>}
-        {!role ? (
+        {account.data?.subject && (
+          <details>
+            <summary>Account ID</summary>
+            <code>{account.data.subject}</code>
+          </details>
+        )}
+        {account.data?.invitations.map(([id, r]) => (
+          <button
+            key={id}
+            onClick={() =>
+              api("/v1/invitations/" + id, "POST")
+                .then(() => switchProject(id))
+                .catch((e) => fail(String(e)))
+            }
+          >
+            Accept {id} · {r}
+          </button>
+        ))}
+        {account.isPending ? (
+          <p>Checking session…</p>
+        ) : account.isError ? (
+          <button onClick={() => account.refetch()}>Retry session</button>
+        ) : !active && account.data.projects.length ? (
+          <p>Select a project above.</p>
+        ) : !role && account.data.managed ? (
+          <section>
+            <h1>Sign in to Tracely</h1>
+            <a href="/api/auth/login">Continue with your organization</a>
+            <p>Access requires an assigned project.</p>
+          </section>
+        ) : !role && !account.data.local ? (
+          <p>Login is not configured.</p>
+        ) : !role ? (
           <section>
             <small>DEVELOPMENT WORKSPACE</small>
             <h1>Explore a support request</h1>
@@ -127,6 +200,32 @@ function App() {
         ) : (
           <>
             <h1>Trace explorer</h1>
+            {role !== "viewer" && <Sampling />}
+            {role === "admin" && <Settings />}
+            {role === "admin" && (
+              <details>
+                <summary>Create project</summary>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    api(project + "/projects", "POST", { name })
+                      .then((p) => switchProject(p.id))
+                      .catch((e) => fail(String(e)));
+                  }}
+                >
+                  <label>
+                    Project name
+                    <input
+                      required
+                      pattern="[a-z][a-z0-9\-]{2,48}"
+                      value={name}
+                      onChange={(e) => rename(e.target.value)}
+                    />
+                  </label>
+                  <button>Create and switch</button>
+                </form>
+              </details>
+            )}
             <label>
               UTC window{" "}
               <select
@@ -307,6 +406,9 @@ function App() {
                   {trace.id === "refund" &&
                     ["engineer", "admin"].includes(role) && <Lab />}
                   {trace.id === "refund" && role !== "viewer" && <Review />}
+                  {trace.captured && role !== "viewer" && (
+                    <Payload key={trace.id} trace={trace.id} span={trace.id} />
+                  )}
                   <h3>Waterfall · {duration(trace.duration_ms)}</h3>
                   {trace.spans.map((s, i) => (
                     <details key={i}>
@@ -336,9 +438,18 @@ function App() {
                         {s.first_token_ms != null && (
                           <span>First token {s.first_token_ms} ms · </span>
                         )}
-                        {s.kind} · Started at +{s.offset_ms} ms · Content
-                        capture disabled
+                        {s.kind} · Started at +{s.offset_ms} ms ·{" "}
+                        {s.captured
+                          ? "Approved content"
+                          : "Content capture disabled"}
                       </p>
+                      {s.captured && role !== "viewer" && (
+                        <Payload
+                          key={trace.id + s.id}
+                          trace={trace.id}
+                          span={s.id}
+                        />
+                      )}
                     </details>
                   ))}
                 </section>

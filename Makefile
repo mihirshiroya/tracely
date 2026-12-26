@@ -6,6 +6,7 @@ export APP_PASSWORD
 export APP_URL=postgresql://runtime:$(APP_PASSWORD)@127.0.0.1:55432/tracely_test
 export LOCAL_DEMO=1
 export KEY_PEPPER
+export CONTENT_KEY
 export XDG_CACHE_HOME=$(CURDIR)/.cache
 export XDG_DATA_HOME=$(CURDIR)/.cache/data
 export XDG_STATE_HOME=$(CURDIR)/.cache/state
@@ -14,12 +15,14 @@ export PATH := $(CURDIR)/.venv/bin:$(CURDIR)/apps/web/node_modules/.bin:$(PATH)
 .PHONY: setup migrate seed dev lint test reset-test-db generate spike
 setup:
 	@test -e .env || (umask 077 && echo PG_PASSWORD=$$(openssl rand -hex 24) > .env)
-	@for k in APP_PASSWORD KEY_PEPPER; do grep -q "^$$k=" .env || echo "$$k=$$(openssl rand -hex 32)" >> .env; done
+	@for k in APP_PASSWORD KEY_PEPPER CONTENT_KEY; do grep -q "^$$k=" .env || echo "$$k=$$(openssl rand -hex 32)" >> .env; done
 	uv sync --frozen
 	pnpm install --frozen-lockfile
 	docker compose up -d --wait db
 migrate:
-	python -m packages.db.manage migrate
+	python -m alembic upgrade head
+bootstrap-admin:
+	python -m packages.db.manage bootstrap
 seed:
 	python -m packages.db.manage seed
 dev:
