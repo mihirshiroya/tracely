@@ -5,6 +5,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from apps.api.access import connect, scoped
+from packages.domain.alerts import maintain
 
 
 def process(project):
@@ -22,6 +23,11 @@ def process(project):
         if not row:
             return False
         for event in sorted(row[0], key=lambda x: (x["trace"], x["id"])):
+            db.execute("select pg_advisory_xact_lock(hashtext(%s))", (event["trace"],))
+            if db.execute(
+                "select 1 from deletions where trace=%s", (event["trace"],)
+            ).fetchone():
+                continue
             db.execute(
                 """insert into spans(trace,id,revision,data) values(%s,%s,%s,%s)
             on conflict(project_id,trace,id) do update set revision=excluded.revision,data=excluded.data
@@ -35,16 +41,22 @@ def process(project):
 
 
 if __name__ == "__main__":
+    last = 0.0
     while True:
         try:
             with connect() as db:
                 projects = db.execute("select id from projects").fetchall()
             for (project,) in projects:
+                if time.monotonic() - last >= 60:
+                    with scoped(project) as db:
+                        maintain(db)
                 process(project)
                 with scoped(project) as db:
                     db.execute(
                         "delete from jobs where body is null and created<now()-interval '48 hours'"
                     )
+            if time.monotonic() - last >= 60:
+                last = time.monotonic()
             time.sleep(0.5)
         except psycopg.Error:
             time.sleep(random.uniform(1, 3))

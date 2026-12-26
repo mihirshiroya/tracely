@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from fastapi import APIRouter, HTTPException, Request
 
 from apps.api.access import authorize, scoped
@@ -66,3 +68,33 @@ def metrics(project: str, request: Request):
         scope: summarize([r for r in rows if r["traffic"] == scope])
         for scope in ("demo", "development")
     }
+
+
+@router.get("/v1/projects/{project}/incidents")
+def incidents(project: str, request: Request):
+    authorize(request, project)
+    with scoped(project) as db:
+        return db.execute(
+            "select observed,state from incidents order by observed desc limit 50"
+        ).fetchall()
+
+
+@router.get("/v1/projects/{project}/export")
+def export(project: str, request: Request):
+    actor = authorize(request, project, "admin")
+    with scoped(project) as db:
+        db.execute("insert into audit(actor,action) values(%s,'export')", (actor,))
+        return [row[0] for row in db.execute("select data from spans")]
+
+
+@router.delete("/v1/projects/{project}/traces/{uid}")
+def delete(project: str, uid: UUID, request: Request):
+    actor = authorize(request, project, "admin")
+    with scoped(project) as db:
+        db.execute("select pg_advisory_xact_lock(hashtext(%s))", (str(uid),))
+        if not db.execute(
+            "delete from spans where trace=%s returning id", (uid,)
+        ).fetchone():
+            raise HTTPException(404)
+        db.execute("insert into deletions(trace) values(%s)", (uid,))
+        db.execute("insert into audit(actor,action) values(%s,'delete')", (actor,))
