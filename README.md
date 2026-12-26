@@ -13,3 +13,5 @@ With Chromium installed, run `.venv/bin/python tests/journey.py`. Run `.venv/bin
 ## Scope
 
 This is a local synthetic prototype. Anyone with local access can assume any demo role. Do not expose it publicly or send customer data. See docs/evidence for limitations by step and infra/runbook.md for operations. The app does not call paid models. The fake comparisons demonstrate the gate logic and do not evaluate a custom prompt's quality.
+
+See [implementation status](docs/IMPLEMENTATION_GUIDE.md) for the step commits and verification record.
