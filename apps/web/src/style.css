@@ -123,3 +123,30 @@ b {
     margin-top: 12px;
   }
 }
+textarea,
+select {
+  max-width: 100%;
+  font: inherit;
+  padding: 10px;
+  border: 1px solid #8795ac;
+  border-radius: 6px;
+  margin: 4px;
+}
+textarea {
+  width: 98%;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+input {
+  max-width: 100%;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid #1163cc;
+  outline-offset: 3px;
+}

@@ -25,3 +25,24 @@ def test_gate():
     assert gate(rows, "fixed", 100, 1)["decision"] == "pass"
     rows[0]["usd"] = None
     assert gate(rows, "fixed", 100, 1)["decision"] == "inconclusive"
+
+
+def test_boundary_coverage():
+    rows = [
+        {
+            "case": i,
+            "variant": v,
+            "repetition": 0,
+            "latency_ms": 100,
+            "usd": "1",
+            "passed": True,
+        }
+        for i in range(114)
+        for v in ("baseline", "candidate")
+    ]
+    result = gate(rows, "candidate", 120, 1)
+    assert result["decision"] == "pass" and result["excluded"] == 6
+    assert result["pass_delta_ci95"] == [0, 0]
+    assert gate(rows[:-2], "candidate", 120, 1)["decision"] == "inconclusive"
+    rows[-1]["critical_violation"] = True
+    assert gate(rows, "candidate", 121, 1)["decision"] == "fail"

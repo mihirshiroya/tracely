@@ -1,0 +1,175 @@
+import csv
+import io
+import json
+from typing import Literal
+
+from fastapi import APIRouter, Header, HTTPException, Request
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field, ValidationError
+
+from apps.api.access import authorize, scoped
+from apps.api.lab import fingerprint
+
+router = APIRouter(prefix="/v1/projects/{project}")
+
+
+class Import(BaseModel):
+    format: Literal["csv", "jsonl"]
+    content: str = Field(max_length=1048576)
+    consent: Literal[True]
+    publish: bool = False
+
+
+class Case(BaseModel):
+    external_id: str = Field(pattern="^[a-zA-Z0-9_-]{1,80}$")
+    input: str = Field(min_length=1, max_length=4096)
+    expected: str = Field(min_length=1, max_length=4096)
+    evidence: str = Field(default="", max_length=4096)
+    severity: Literal["normal", "critical"] = "normal"
+    split: Literal["development", "held-out"] = "development"
+    required_tools: list[str] = Field(default_factory=list, max_length=32)
+    forbidden_tools: list[str] = Field(default_factory=list, max_length=32)
+    ordered_tools: list[str] = Field(default_factory=list, max_length=32)
+
+
+@router.post("/imports")
+def upload(project: str, request: Request, draft: Import):
+    actor = authorize(request, project, "engineer")
+    cases: list[dict] = []
+    errors = []
+    seen = set()
+    csv_mode = draft.format == "csv"
+    lines = (
+        csv.DictReader(io.StringIO(draft.content))
+        if csv_mode
+        else draft.content.splitlines()
+    )
+    try:
+        for n, row in enumerate(lines, 2 if csv_mode else 1):
+            if n > 1000 + int(csv_mode):
+                raise HTTPException(413)
+            try:
+                case = Case.model_validate(
+                    json.loads(row) if isinstance(row, str) else row
+                )
+                if case.external_id in seen:
+                    errors.append({"row": n, "reason": "duplicate external ID"})
+                    continue
+                seen.add(case.external_id)
+                cases.append({"id": len(cases), **case.model_dump()})
+            except (ValidationError, ValueError):
+                errors.append({"row": n, "reason": "invalid case"})
+    except csv.Error:
+        raise HTTPException(422)
+    if not cases and not errors:
+        raise HTTPException(422)
+    if not draft.publish or errors:
+        return {"errors": errors, "count": len(cases), "preview": cases[:5]}
+    manifest = {"source": "import", "consent": True, "cases": cases}
+    uid = fingerprint(manifest)
+    with scoped(project) as db:
+        db.execute(
+            "insert into snapshots(id,author,manifest) values(%s,%s,%s) on conflict do nothing",
+            (uid, actor, Jsonb(manifest)),
+        )
+    return {"id": uid, "count": len(cases)}
+
+
+@router.get("/snapshots")
+def snapshots(project: str, request: Request):
+    authorize(request, project, "reviewer")
+    with scoped(project) as db:
+        return [
+            r[0]
+            for r in db.execute(
+                """select jsonb_build_object('id',id,'author',author,'created',created,'source',manifest->>'source','count',jsonb_array_length(manifest->'cases'),'prompt',manifest->>'prompt') from snapshots order by created desc limit 100"""
+            )
+        ]
+
+
+class Promotion(BaseModel):
+    snapshot: str
+    approved_run: str | None = None
+    note: str = Field(default="", max_length=256)
+
+
+@router.get("/labels/{label}")
+def resolve_label(project: str, label: str, request: Request):
+    authorize(request, project, "reviewer")
+    with scoped(project) as db:
+        history = [
+            r[0]
+            for r in db.execute(
+                "select to_jsonb(p) from prompt_history p where label=%s order by revision desc limit 50",
+                (label,),
+            )
+        ]
+    return {"revision": history[0]["revision"] if history else 0, "history": history}
+
+
+@router.put("/labels/{label}")
+def promote(
+    project: str,
+    label: str,
+    request: Request,
+    data: Promotion,
+    if_match: int = Header(ge=0),
+):
+    actor = authorize(
+        request, project, "admin" if label == "production" else "engineer"
+    )
+    if (
+        not label.isascii()
+        or not label.islower()
+        or not label.replace("-", "").isalnum()
+        or len(label) > 64
+    ):
+        raise HTTPException(422)
+    with scoped(project) as db:
+        db.execute(
+            "select pg_advisory_xact_lock(hashtext(%s))", (project + ":" + label,)
+        )
+        previous = db.execute(
+            "select coalesce(max(revision),0) from prompt_history where label=%s",
+            (label,),
+        ).fetchone()[0]
+        if previous != if_match:
+            raise HTTPException(412)
+        if not db.execute(
+            "select 1 from snapshots where id=%s and manifest ? 'prompt'",
+            (data.snapshot,),
+        ).fetchone():
+            raise HTTPException(404)
+        if (
+            label == "production"
+            and not db.execute(
+                """select 1 from runs where id=%s and snapshot=%s and report->'gate'->>'decision'='pass' and report->>'provider'='customer' and report->>'label_revision'=%s""",
+                (data.approved_run, data.snapshot, str(previous)),
+            ).fetchone()
+        ):
+            raise HTTPException(409)
+        db.execute(
+            "insert into prompt_history(label,revision,snapshot,actor,note,approved_run) values(%s,%s,%s,%s,%s,%s)",
+            (label, previous + 1, data.snapshot, actor, data.note, data.approved_run),
+        )
+        db.execute(
+            "insert into audit(actor,action) values(%s,%s)", (actor, "promote " + label)
+        )
+    return {"revision": previous + 1, "snapshot": data.snapshot}
+
+
+@router.get("/prompts/{label}")
+def prompt(project: str, label: str, request: Request):
+    from apps.api.experiments import machine
+
+    if machine(request, "prompt") != project:
+        raise HTTPException(404)
+    with scoped(project) as db:
+        row = db.execute(
+            """select h.snapshot,h.revision,s.manifest->>'prompt' from prompt_history h
+        join snapshots s on s.project_id=h.project_id and s.id=h.snapshot where h.label=%s order by h.revision desc limit 1""",
+            (label,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404)
+    return {"snapshot": row[0], "revision": row[1], "template": row[2]}

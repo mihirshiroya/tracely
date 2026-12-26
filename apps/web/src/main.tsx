@@ -1,3 +1,4 @@
+import { Releases } from "./Releases";
 import { Operations } from "./Operations";
 import { Review } from "./Review";
 import { Lab } from "./Lab";
@@ -12,10 +13,15 @@ import {
 import { BrowserRouter, Link, useSearchParams } from "react-router-dom";
 import "./style.css";
 
-export async function api(path: string, method = "GET", body?: unknown) {
+export async function api(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  headers: Record<string, string> = {},
+) {
   const r = await fetch("/api" + path, {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
   if (!r.ok)
@@ -52,6 +58,7 @@ function App() {
   const [params, set] = useSearchParams();
   const [role, change] = useState("");
   const [error, fail] = useState("");
+  const [scope, choose] = useState("ingest");
   const [key, show] = useState("");
   const [page, seek] = useState("");
   const [hours, range] = useState(24);
@@ -142,6 +149,9 @@ function App() {
                 set({ q: v });
               }}
             />
+            {["engineer", "admin"].includes(role) && (
+              <Releases admin={role === "admin"} />
+            )}
             <Operations
               admin={role === "admin"}
               issued={(k) => {
@@ -152,21 +162,38 @@ function App() {
             {role === "admin" && (
               <details id="sdk">
                 <summary>Connect Python SDK</summary>
-                <p>Development · ingest only · expires in 30 days</p>
+                <p>Development · expires in 30 days</p>
+                <select
+                  aria-label="Key scope"
+                  value={scope}
+                  onChange={(e) => {
+                    choose(e.target.value);
+                    show("");
+                  }}
+                >
+                  {["ingest", "runner", "ci", "prompt"].map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
                 <button
                   onClick={() =>
-                    api(project + "/keys", "POST")
+                    api(project + "/keys?scope=" + scope, "POST")
                       .then((r) => show(r.key))
                       .catch((e) => fail(String(e)))
                   }
                 >
-                  Create ingest key
+                  Create {scope} key
                 </button>
                 {key && (
                   <>
-                    <p>Copy now and set TRACELY_KEY locally</p>
+                    <p>Copy now and store privately</p>
                     <code>{key}</code>
-                    <p>.venv/bin/python -m examples.support custom</p>
+                    {scope === "ingest" && (
+                      <p>
+                        Set TRACELY_KEY locally and run .venv/bin/python -m
+                        examples.support custom
+                      </p>
+                    )}
                     <button
                       onClick={() =>
                         api(project + "/keys/" + key.split(".")[0], "DELETE")

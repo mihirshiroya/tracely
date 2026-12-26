@@ -73,7 +73,7 @@ def run(
 ):
     authorize(request, project, "engineer")
     manifest = read(project, uid, request)
-    run_id = fingerprint([uid, candidate, "refund-gate-v1"])
+    run_id = fingerprint([uid, candidate, "refund-gate-v2"])
     with scoped(project) as db:
         db.execute("select pg_advisory_xact_lock(hashtext(%s))", (run_id,))
         existing = db.execute(
@@ -82,7 +82,7 @@ def run(
         if existing:
             return existing[0]
         report = {"id": run_id, **compare(manifest, candidate)}
-        report["gate"] = gate(report["trials"], candidate)
+        report["gate"] = gate(report["trials"], candidate, total=len(manifest["cases"]))
         db.execute(
             "insert into runs(id,snapshot,report) values(%s,%s,%s)",
             (run_id, uid, Jsonb(report)),

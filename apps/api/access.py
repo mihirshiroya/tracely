@@ -3,6 +3,7 @@ import hmac
 import os
 import secrets
 from contextlib import contextmanager
+from typing import Literal
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -83,11 +84,11 @@ def sign(key):
     return hmac.digest(os.environ["KEY_PEPPER"].encode(), key.encode(), "sha256").hex()
 
 
-def resolve(key):
+def resolve(key, scope="ingest"):
     with connect() as db:
         row = db.execute(
-            "select * from active_ingest(%s)",
-            (key.partition(".")[0],),
+            "select * from scoped_key(%s,%s)",
+            (key.partition(".")[0], scope),
         ).fetchone()
         if not row or not hmac.compare_digest(sign(key), row[0]):
             raise HTTPException(401)
@@ -95,28 +96,34 @@ def resolve(key):
 
 
 @router.post("/v1/projects/{project}/keys")
-def issue(project: str, request: Request):
+def issue(
+    project: str,
+    request: Request,
+    scope: Literal["ingest", "runner", "ci", "prompt"] = "ingest",
+):
     actor = authorize(request, project, "admin")
-    return create_key(project, actor)
+    return create_key(project, actor, scope=scope)
 
 
-def create_key(project, actor, replace=None):
+def create_key(project, actor, replace=None, scope="ingest"):
     prefix = secrets.token_hex(10)
     key = prefix + "." + secrets.token_urlsafe(32)
     with scoped(project) as db:
         if replace:
-            if not db.execute(
-                "update keys set revoked=true where prefix=%s and not revoked and expires>now() returning prefix",
+            old = db.execute(
+                "update keys set revoked=true where prefix=%s and not revoked and expires>now() returning scope",
                 (replace,),
-            ).fetchone():
+            ).fetchone()
+            if not old:
                 raise HTTPException(404)
+            scope = old[0]
             db.execute(
                 "insert into audit(actor,action) values(%s,%s)",
                 (actor, "rotate " + replace),
             )
         db.execute(
-            "insert into keys(prefix,digest,project_id,scope,expires) values(%s,%s,%s,'ingest',now()+interval '30 days')",
-            (prefix, sign(key), project),
+            "insert into keys(prefix,digest,project_id,scope,expires) values(%s,%s,%s,%s,now()+interval '30 days')",
+            (prefix, sign(key), project, scope),
         )
         db.execute(
             "insert into audit(project_id,actor,action) values(%s,%s,%s)",

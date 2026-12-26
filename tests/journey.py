@@ -21,4 +21,14 @@ with sync_playwright() as p:
         page.get_by_text(f"Run {variant} candidate").click()
         page.get_by_text(f"Gate · {result}").wait_for()
     print("Verified timeout, review, snapshot, failed regression and passing fix")
+    page.get_by_text("Datasets, prompts and release checks").click()
+    page.get_by_label("Dataset rows").fill(
+        "external_id,input,expected\norder1,hello,defer"
+    )
+    page.get_by_text("Preview rows").click()
+    page.get_by_text("I approve saving these rows").click()
+    page.get_by_text("Snapshot saved").wait_for()
+    page.get_by_text("Models, tools and incidents", exact=False).click()
+    page.get_by_text("Download trace metadata").wait_for()
+    print("Verified dataset publication and administration")
     b.close()

@@ -8,6 +8,8 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as HTTPError
 
 from apps.api.access import router
+from apps.api.author import router as author
+from apps.api.experiments import router as experiments
 from apps.api.explorer import router as explorer
 from apps.api.ingest import router as ingest_router
 from apps.api.lab import router as lab
@@ -61,3 +63,5 @@ app.include_router(router)
 app.include_router(ingest_router)
 app.include_router(explorer)
 app.include_router(lab)
+app.include_router(author)
+app.include_router(experiments)

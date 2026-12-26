@@ -18,7 +18,7 @@ with psycopg.connect(os.environ["DATABASE_URL"]) as db:
             db.execute("revoke update,delete on snapshots from runtime")
             db.execute("revoke insert,update,delete on memberships from runtime")
             db.execute(
-                "revoke update,delete on audit, reviews, runs, deletions from runtime"
+                "revoke update,delete on audit, reviews, runs, deletions, prompt_history from runtime"
             )
         case "seed":
             db.execute(
