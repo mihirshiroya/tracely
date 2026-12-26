@@ -34,3 +34,55 @@ def summarize(rows):
             for p in (50, 95, 99)
         },
     }
+
+
+def reconcile(trace, rates):
+    attempts = []
+    nodes = {s["id"]: s for s in [trace, *trace["spans"]]}
+    for s in nodes.values():
+        chain = set()
+        current = s
+        while current.get("parent"):
+            parent = current["parent"]
+            if parent in chain:
+                s["relationship"] = "cycle"
+                break
+            if parent not in nodes:
+                s["relationship"] = "missing parent"
+                break
+            chain.add(parent)
+            current = nodes[parent]
+        usage = s.get("usage")
+        reported = s.get("reported_usd")
+        fee = s.get("fee_usd")
+        if not usage and reported is None and fee is None and s["kind"] != "llm":
+            continue
+        value = None
+        if reported is not None:
+            value = Decimal(reported)
+            s["price_source"] = "reported"
+        elif usage and usage["model"] in rates:
+            rate_id, fresh, cached, output = rates[usage["model"]]
+            n = usage["input_tokens"] - (
+                usage["cached_tokens"] if usage["cached_in_input"] else 0
+            )
+            value = (
+                n * fresh
+                + usage["cached_tokens"] * cached
+                + usage["output_tokens"] * output
+            ) / 1000000
+            s["price_source"] = rate_id
+        elif s["kind"] != "llm" and not usage:
+            value = Decimal(0)
+        if value is not None:
+            value += Decimal(fee or "0")
+            s["attempt_usd"] = str(value)
+        attempts.append(value)
+    priced = [price for price in attempts if price is not None]
+    trace.update(
+        priced=len(priced),
+        billable=len(attempts),
+        partial_usd=str(sum(priced)) if priced else None,
+        usd=str(sum(priced)) if priced and len(priced) == len(attempts) else None,
+    )
+    return trace

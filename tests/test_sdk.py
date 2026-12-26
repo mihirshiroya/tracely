@@ -17,3 +17,33 @@ def test_sdk():
     assert child["parent"] == root["id"]
     assert child["status"] == "timeout"
     assert "canary" not in str(records)
+
+
+def test_trusted_context(monkeypatch):
+    m = Monitor("", "")
+    records: list[dict] = []
+    monkeypatch.setattr(m, "send", records.append)
+    with m.span("workflow", "support") as root:
+        headers = m.headers()
+    assert headers["traceparent"].startswith("00-")
+    with (
+        m.continue_trace(headers),
+        m.span(
+            "llm",
+            "model",
+            usage={
+                "model": "fixture",
+                "input_tokens": 10,
+                "cached_tokens": 2,
+                "output_tokens": 3,
+                "reasoning": "canary",
+            },
+        ),
+    ):
+        pass
+    m.close()
+    assert (
+        records[1]["parent"] == root
+        and records[1]["root_start"] == records[0]["root_start"]
+    )
+    assert "canary" not in str(records)

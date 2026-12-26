@@ -10,6 +10,11 @@ def transition(current, windows):
 
 
 def maintain(db):
+    db.execute("delete from event_receipts where created<now()-interval '48 hours'")
+    db.execute("delete from trace_registry where started<now()-interval '30 days'")
+    db.execute(
+        """update spans set data=jsonb_set(data,'{status}','"incomplete"') where id=trace and data->>'status'='running' and created<now()-interval '1 hour'"""
+    )
     db.execute("delete from spans where created<now()-interval '30 days'")
     windows = db.execute("""select count(*),count(*) filter(where data->>'status'='error') from spans
     where created>=date_trunc('minute',now())-interval '10 minutes' and created<date_trunc('minute',now())

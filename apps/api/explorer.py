@@ -1,17 +1,21 @@
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from apps.api.access import authorize, scoped
-from packages.domain.metrics import cost, summarize
+from packages.domain.metrics import cost, reconcile, summarize
 
 router = APIRouter()
 
 
-def traces(project):
+def traces(project, start, end, target=None, limit=None, before=None, cursor=None):
+    first = before is None
+    before = before or end
+    cursor = cursor or UUID(int=0)
     with scoped(project) as db:
         result = []
-        if project == "demo":
+        if project == "demo" and first and not target:
             data = db.execute(
                 "select payload from demo where name='refund'"
             ).fetchone()[0]
@@ -35,39 +39,141 @@ def traces(project):
                     ],
                 }
             )
-        for (
-            root,
-            children,
-        ) in db.execute("""with roots as (select trace,data,created from spans where data->>'parent' is null order by created desc limit 100)
-        select r.data,jsonb_agg(s.data order by (s.data->>'offset_ms')::bigint) filter(where s.id<>r.trace)
-        from roots r join spans s using(trace) group by r.data,r.created order by r.created desc"""):
-            result.append({**root, "traffic": "development", "spans": children or []})
+        cards = db.execute(
+            "select model,id,fresh,cached,output,valid from rate_cards"
+        ).fetchall()
+        for root, children, started in db.execute(
+            """
+        with roots as (
+          select r.trace,r.started,s.data from trace_registry r join spans s using(project_id,trace)
+          where s.id=r.trace and r.started>=%s and r.started<%s and (%s::uuid is null or r.trace=%s)
+          and (r.started,r.trace)<(%s,%s)
+          order by r.started desc,r.trace desc limit %s
+        )
+        select r.data,jsonb_agg(s.data order by (s.data->>'offset_ms')::bigint,s.id)
+        filter(where s.id<>r.trace),r.started from roots r join spans s using(trace)
+        group by r.trace,r.data,r.started order by r.started desc,r.trace desc""",
+            (start, end, target, target, before, cursor, limit),
+        ):
+            prices = {
+                model: values for model, *values, valid in cards if started in valid
+            }
+            result.append(
+                reconcile(
+                    {
+                        **root,
+                        "traffic": "development",
+                        "started": started,
+                        "spans": children or [],
+                    },
+                    prices,
+                )
+            )
         return result
 
 
+def window(start, end) -> tuple[datetime, datetime]:
+    end = end or datetime.now(UTC) + timedelta(minutes=5)
+    start = start or end - timedelta(days=1)
+    if (
+        not start.tzinfo
+        or not end.tzinfo
+        or not timedelta(0) < end - start <= timedelta(days=31)
+    ):
+        raise HTTPException(422)
+    return start, end
+
+
 @router.get("/v1/projects/{project}/traces")
-def listing(project: str, request: Request):
+def listing(
+    project: str,
+    request: Request,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    before: datetime | None = None,
+    cursor: UUID | None = None,
+    limit: int = Query(100, ge=1, le=500),
+):
     authorize(request, project)
-    return traces(project)
+    if bool(before) != bool(cursor) or (before and not before.tzinfo):
+        raise HTTPException(422)
+    return traces(
+        project, *window(start, end), before=before, cursor=cursor, limit=limit
+    )
 
 
 @router.get("/v1/projects/{project}/traces/{uid}")
 def detail(project: str, uid: str, request: Request):
     authorize(request, project)
-    for t in traces(project):
+    try:
+        target = UUID(uid) if uid != "refund" else None
+    except ValueError:
+        raise HTTPException(404)
+    for t in traces(
+        project,
+        *window(datetime.now(UTC) - timedelta(days=30), None),
+        target=target,
+        limit=1,
+    ):
         if t["id"] == uid:
             return t
     raise HTTPException(404)
 
 
 @router.get("/v1/projects/{project}/metrics")
-def metrics(project: str, request: Request):
+def metrics(
+    project: str,
+    request: Request,
+    start: datetime | None = None,
+    end: datetime | None = None,
+):
     authorize(request, project)
-    rows = traces(project)
+    start, end = window(start, end)
+    rows = traces(project, start, end)
+    previous = traces(project, start - (end - start), start)
     return {
-        scope: summarize([r for r in rows if r["traffic"] == scope])
+        scope: {
+            **summarize([r for r in rows if r["traffic"] == scope]),
+            "previous": summarize([r for r in previous if r["traffic"] == scope])
+            if scope != "demo"
+            else None,
+        }
         for scope in ("demo", "development")
     }
+
+
+@router.get("/v1/projects/{project}/tools")
+@router.get("/v1/projects/{project}/models")
+def breakdown(
+    project: str,
+    request: Request,
+    start: datetime | None = None,
+    end: datetime | None = None,
+):
+    authorize(request, project)
+    kind = "tool" if request.url.path.endswith("/tools") else "llm"
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for root in traces(project, *window(start, end)):
+        for s in root["spans"]:
+            if s["kind"] == kind:
+                name = (s.get("usage") or {}).get("model", s["name"])
+                groups.setdefault((root["traffic"], name), []).append(
+                    {
+                        **s,
+                        "spans": [],
+                        "usd": s.get("attempt_usd"),
+                        "status": "error" if s["status"] == "timeout" else s["status"],
+                    }
+                )
+    return [
+        {
+            "traffic": scope,
+            "name": name,
+            "retries": sum(r.get("attempt", 1) > 1 for r in rows),
+            **summarize(rows),
+        }
+        for (scope, name), rows in groups.items()
+    ]
 
 
 @router.get("/v1/projects/{project}/incidents")

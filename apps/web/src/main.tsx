@@ -1,3 +1,4 @@
+import { Operations } from "./Operations";
 import { Review } from "./Review";
 import { Lab } from "./Lab";
 import { Metrics } from "./Metrics";
@@ -29,8 +30,21 @@ type Span = {
   duration_ms: number | null;
   status: string;
   offset_ms: number;
+  relationship?: string;
+  attempt_usd?: string;
+  attempt?: number;
+  first_token_ms?: number;
 };
-type Trace = Span & { id: string; traffic: string; spans: Span[] };
+type Trace = Span & {
+  started?: string;
+  usd?: string;
+  priced?: number;
+  billable?: number;
+  partial_usd?: string;
+  id: string;
+  traffic: string;
+  spans: Span[];
+};
 const cache = new QueryClient();
 const project = "/v1/projects/demo";
 const duration = (n: number | null) => (n === null ? "Unknown" : n + " ms");
@@ -39,10 +53,18 @@ function App() {
   const [role, change] = useState("");
   const [error, fail] = useState("");
   const [key, show] = useState("");
+  const [page, seek] = useState("");
+  const [hours, range] = useState(24);
   const data = useQuery<Trace[]>({
-    queryKey: ["traces", role],
+    queryKey: ["traces", role, page, hours],
     enabled: !!role,
-    queryFn: () => api(project + "/traces"),
+    queryFn: () =>
+      api(
+        project +
+          "/traces?start=" +
+          new Date(Date.now() - hours * 3600000).toISOString() +
+          page,
+      ),
     refetchInterval: 15000,
   });
   const filter = params.get("q") || "";
@@ -62,6 +84,8 @@ function App() {
     try {
       await api(r ? "/dev/login/" + r : "/logout", "POST");
       cache.clear();
+      seek("");
+      set({});
       show("");
       change(r);
       fail("");
@@ -96,13 +120,37 @@ function App() {
         ) : (
           <>
             <h1>Trace explorer</h1>
+            <label>
+              UTC window{" "}
+              <select
+                value={hours}
+                onChange={(e) => {
+                  range(Number(e.target.value));
+                  seek("");
+                }}
+              >
+                {[1, 6, 24, 168, 720].map((h) => (
+                  <option key={h} value={h}>
+                    {h} hours
+                  </option>
+                ))}
+              </select>
+            </label>
             <Metrics
+              hours={hours}
               filter={(v) => {
                 set({ q: v });
               }}
             />
+            <Operations
+              admin={role === "admin"}
+              issued={(k) => {
+                show(k);
+                document.querySelector("details#sdk")?.setAttribute("open", "");
+              }}
+            />
             {role === "admin" && (
-              <details>
+              <details id="sdk">
                 <summary>Connect Python SDK</summary>
                 <p>Development · ingest only · expires in 30 days</p>
                 <button
@@ -147,7 +195,23 @@ function App() {
               >
                 Errors & timeouts
               </button>
-              <button onClick={() => data.refetch()}>Refresh</button>
+              <button onClick={() => cache.invalidateQueries()}>Refresh</button>
+              {page && <button onClick={() => seek("")}>Newest</button>}
+              {(data.data?.filter((t) => t.started).length || 0) >= 100 && (
+                <button
+                  onClick={() => {
+                    const t = data.data!.at(-1)!;
+                    seek(
+                      "&before=" +
+                        encodeURIComponent(t.started!) +
+                        "&cursor=" +
+                        t.id,
+                    );
+                  }}
+                >
+                  Older requests
+                </button>
+              )}
             </div>
             {data.isError ? (
               <p role="alert">{data.error.message}</p>
@@ -183,6 +247,36 @@ function App() {
                   <small>WORKFLOW · {trace.status}</small>
                   <h2>{trace.name}</h2>
                   <code>{trace.id}</code>
+                  {trace.started && (
+                    <p>
+                      {trace.started} ·{" "}
+                      {trace.usd
+                        ? "$" + trace.usd
+                        : trace.partial_usd
+                          ? "Partial $" + trace.partial_usd
+                          : "Unknown cost"}{" "}
+                      · {trace.priced}/{trace.billable} priced
+                    </p>
+                  )}
+                  {trace.traffic === "development" && role === "admin" && (
+                    <button
+                      onClick={async () => {
+                        if (confirm("Permanently delete this trace?")) {
+                          try {
+                            await api(
+                              project + "/traces/" + trace.id,
+                              "DELETE",
+                            );
+                            await cache.invalidateQueries();
+                          } catch (e) {
+                            fail(String(e));
+                          }
+                        }
+                      }}
+                    >
+                      Delete trace
+                    </button>
+                  )}
                   {trace.id === "refund" &&
                     ["engineer", "admin"].includes(role) && <Lab />}
                   {trace.id === "refund" && role !== "viewer" && <Review />}
@@ -210,6 +304,11 @@ function App() {
                         </div>
                       </summary>
                       <p>
+                        {s.relationship && <b>{s.relationship}</b>}
+                        {s.attempt_usd && <span>USD {s.attempt_usd} · </span>}
+                        {s.first_token_ms != null && (
+                          <span>First token {s.first_token_ms} ms · </span>
+                        )}
                         {s.kind} · Started at +{s.offset_ms} ms · Content
                         capture disabled
                       </p>

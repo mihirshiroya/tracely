@@ -1,18 +1,47 @@
 import hashlib
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import AwareDatetime, BaseModel, Field, ValidationError, model_validator
 
 from apps.api.access import resolve, scoped
 
 router = APIRouter()
 
 
+class Usage(BaseModel):
+    model: Literal["fixture", "unknown"] = "unknown"
+    input_tokens: int = Field(ge=0, le=10**12)
+    cached_tokens: int = Field(ge=0, le=10**12)
+    output_tokens: int = Field(ge=0, le=10**12)
+    cached_in_input: bool = True
+
+    @model_validator(mode="after")
+    def validate_cache(self):
+        if self.cached_in_input and self.cached_tokens > self.input_tokens:
+            raise ValueError("invalid cached usage")
+        return self
+
+
 class Span(BaseModel):
+    root_start: AwareDatetime | None = None
+    invocation_id: UUID | None = None
+    links: list[UUID] = Field(default_factory=list, max_length=32)
+    first_token_ms: int | None = Field(default=None, ge=0, le=86400000)
+    release_sha: str | None = Field(default=None, pattern="^[a-f0-9]{40}$")
+    usage: Usage | None = None
+    reported_usd: Decimal | None = Field(
+        default=None, ge=0, max_digits=24, decimal_places=12
+    )
+    fee_usd: Decimal | None = Field(
+        default=None, ge=0, max_digits=24, decimal_places=12
+    )
     id: UUID
     trace: UUID
     parent: UUID | None = None
@@ -20,7 +49,7 @@ class Span(BaseModel):
     name: Literal["support", "order", "policy", "refund", "model", "other"] = "other"
     status: Literal["success", "error", "running", "canceled", "incomplete", "timeout"]
     duration_ms: int | None = Field(default=None, ge=0)
-    offset_ms: int = Field(default=0, ge=0)
+    offset_ms: int = Field(default=0, ge=0, le=86400000)
     revision: int = Field(default=1, gt=0, lt=2147483648)
     attempt: int = Field(default=1, gt=0)
     schema_version: Literal[1] = 1
@@ -36,7 +65,7 @@ async def ingest(request: Request):
     auth = request.headers.get("authorization", "")
     if not auth.startswith("Bearer "):
         raise HTTPException(401)
-    project = resolve(auth[7:])
+    project = await run_in_threadpool(resolve, auth[7:])
     raw = bytearray()
     async for chunk in request.stream():
         if len(raw) + len(chunk) > 1048576:
@@ -51,6 +80,11 @@ async def ingest(request: Request):
             422,
         )
     digest = hashlib.sha256(raw).hexdigest()
+    return await run_in_threadpool(persist, project, batch, digest)
+
+
+def persist(project, batch, digest):
+    now = datetime.now(UTC)
     with scoped(project) as db:
         db.execute("select pg_advisory_xact_lock(hashtext(%s))", (project,))
         old = db.execute(
@@ -67,8 +101,55 @@ async def ingest(request: Request):
             >= 300
         ):
             return JSONResponse({"error": "quota"}, 429, headers={"Retry-After": "60"})
+        accepted = []
+        for index, span in enumerate(batch.events):
+            start = span.root_start
+            if (
+                (
+                    start
+                    and not now - timedelta(hours=24)
+                    <= start
+                    <= now + timedelta(minutes=5)
+                )
+                or span.id == span.parent
+                or (span.id == span.trace) != (span.parent is None)
+            ):
+                db.rollback()
+                return JSONResponse(
+                    {"error": "invalid_event", "event_index": index}, 422
+                )
+            event = span.model_dump(mode="json")
+            signature = hashlib.sha256(span.model_dump_json().encode()).hexdigest()
+            registered = db.execute(
+                "insert into trace_registry(trace,started) values(%s,%s) on conflict do nothing returning started",
+                (span.trace, start or now),
+            ).fetchone()
+            if not registered and start:
+                previous = db.execute(
+                    "select started from trace_registry where trace=%s", (span.trace,)
+                ).fetchone()[0]
+                if start.astimezone(UTC).date() != previous.astimezone(UTC).date():
+                    db.rollback()
+                    return JSONResponse(
+                        {"error": "root_date_conflict", "event_index": index}, 422
+                    )
+            receipt = db.execute(
+                """insert into event_receipts(trace,id,revision,digest) values(%s,%s,%s,%s)
+            on conflict do nothing returning id""",
+                (span.trace, span.id, span.revision, signature),
+            ).fetchone()
+            if receipt:
+                accepted.append(event)
+            elif (
+                db.execute(
+                    "select digest from event_receipts where trace=%s and id=%s and revision=%s",
+                    (span.trace, span.id, span.revision),
+                ).fetchone()[0]
+                != signature
+            ):
+                raise HTTPException(409)
         row = db.execute(
             "insert into jobs(batch,digest,body) values(%s,%s,%s) returning receipt",
-            (batch.id, digest, Jsonb(batch.model_dump(mode="json")["events"])),
+            (batch.id, digest, Jsonb(accepted) if accepted else None),
         ).fetchone()
     return {"receipt": row[0]}

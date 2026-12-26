@@ -97,9 +97,23 @@ def resolve(key):
 @router.post("/v1/projects/{project}/keys")
 def issue(project: str, request: Request):
     actor = authorize(request, project, "admin")
+    return create_key(project, actor)
+
+
+def create_key(project, actor, replace=None):
     prefix = secrets.token_hex(10)
     key = prefix + "." + secrets.token_urlsafe(32)
     with scoped(project) as db:
+        if replace:
+            if not db.execute(
+                "update keys set revoked=true where prefix=%s and not revoked and expires>now() returning prefix",
+                (replace,),
+            ).fetchone():
+                raise HTTPException(404)
+            db.execute(
+                "insert into audit(actor,action) values(%s,%s)",
+                (actor, "rotate " + replace),
+            )
         db.execute(
             "insert into keys(prefix,digest,project_id,scope,expires) values(%s,%s,%s,'ingest',now()+interval '30 days')",
             (prefix, sign(key), project),
@@ -124,3 +138,39 @@ def revoke(project: str, prefix: str, request: Request):
             "insert into audit(project_id,actor,action) values(%s,%s,%s)",
             (project, actor, "revoke " + prefix),
         )
+
+
+@router.post("/v1/projects/{project}/keys/{prefix}/rotate")
+def rotate(project: str, prefix: str, request: Request):
+    return create_key(project, authorize(request, project, "admin"), prefix)
+
+
+@router.get("/v1/projects/{project}/keys")
+def list_keys(project: str, request: Request):
+    authorize(request, project, "admin")
+    with scoped(project) as db:
+        return [
+            row[0]
+            for row in db.execute(
+                """select jsonb_build_object('prefix',prefix,'scope',scope,'expires',expires,'active',not revoked and expires>now()) from keys order by expires desc limit 100"""
+            )
+        ]
+
+
+@router.get("/v1/projects/{project}/audit")
+def history(project: str, request: Request):
+    authorize(request, project, "admin")
+    with scoped(project) as db:
+        return db.execute(
+            "select created,actor,action from audit order by created desc limit 100"
+        ).fetchall()
+
+
+@router.get("/v1/projects/{project}/queue")
+def queue(project: str, request: Request):
+    authorize(request, project, "admin")
+    with scoped(project) as db:
+        pending, dead, age = db.execute(
+            """select count(*) filter(where attempts<5),count(*) filter(where attempts>=5 and due<=now()),extract(epoch from now()-min(created)) from jobs where body is not null"""
+        ).fetchone()
+        return {"pending": pending, "dead": dead, "oldest_seconds": age}

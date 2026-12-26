@@ -1,9 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./main";
-export function Metrics({ filter }: { filter: (v: string) => void }) {
+export function Metrics({
+  filter,
+  hours,
+}: {
+  hours: number;
+  filter: (v: string) => void;
+}) {
   const result = useQuery({
-    queryKey: ["metrics"],
-    queryFn: () => api("/v1/projects/demo/metrics"),
+    queryKey: ["metrics", hours],
+    queryFn: () =>
+      api(
+        "/v1/projects/demo/metrics?start=" +
+          new Date(Date.now() - hours * 3600000).toISOString(),
+      ),
     refetchInterval: 15000,
   });
   if (result.isError) return <p role="alert">Metrics unavailable</p>;
@@ -23,6 +33,7 @@ export function Metrics({ filter }: { filter: (v: string) => void }) {
                 ? "—"
                 : (100 * m.error_rate).toFixed(1) + "%"}
             </span>
+            {m.previous && <span>Previous · {m.previous.volume} requests</span>}
             <span>Tool failures {m.tool_failures}</span>
             <span>
               p50 / 95 / 99 · {m.p50 ?? "—"} / {m.p95 ?? "—"} / {m.p99 ?? "—"}{" "}
@@ -33,7 +44,7 @@ export function Metrics({ filter }: { filter: (v: string) => void }) {
         );
       })}
       <small>
-        Latest 100 development roots · Fixture pricing · Groundedness not
+        Development roots by start time · Fixture pricing · Groundedness not
         evaluated
       </small>
     </>

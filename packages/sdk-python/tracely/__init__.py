@@ -2,18 +2,21 @@ import asyncio
 import contextvars
 import functools
 import inspect
+import os
 import queue
 import random
 import threading
 import time
 from contextlib import contextmanager
-from uuid import uuid4
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
 import httpx
 
 
 class Monitor:
     def __init__(self, url, key, capacity=512):
+        self.pid = os.getpid()
         self.url = url
         self.key = key
         self.drops = 0
@@ -73,13 +76,72 @@ class Monitor:
 
         return wrap
 
+    def headers(self):
+        parent = self.parent.get()
+        if not parent:
+            return {}
+        trace, _, span, root_start = parent
+        return {
+            "traceparent": f"00-{UUID(trace).hex}-{UUID(span).hex[-16:]}-01",
+            "tracely-root-start": root_start,
+            "tracely-parent": span,
+        }
+
     @contextmanager
-    def span(self, kind, name):
+    def continue_trace(self, headers):
+        # Call only at a trusted service boundary.
+        parent = None
+        try:
+            version, trace, span, flags = headers["traceparent"].split("-")
+            root_start = headers["tracely-root-start"]
+            started = datetime.fromisoformat(root_start)
+            full = UUID(headers.get("tracely-parent", span.zfill(32)))
+            if (
+                version == "00"
+                and len(trace) == 32
+                and UUID(trace).int
+                and len(span) == 16
+                and int(span, 16)
+                and full.hex.endswith(span)
+                and len(flags) == 2
+                and started.tzinfo
+            ):
+                elapsed = (datetime.now(UTC) - started).total_seconds()
+                if -300 <= elapsed <= 86400:
+                    parent = (
+                        str(UUID(trace)),
+                        time.monotonic_ns() - int(max(elapsed, 0) * 1e9),
+                        str(full),
+                        root_start,
+                    )
+        except (KeyError, ValueError, TypeError, AttributeError):
+            pass
+        token = self.parent.set(parent)
+        try:
+            yield
+        finally:
+            self.parent.reset(token)
+
+    @contextmanager
+    def span(
+        self,
+        kind,
+        name,
+        *,
+        usage=None,
+        attempt=1,
+        invocation_id=None,
+        links=(),
+        first_token_ms=None,
+    ):
+        if self.pid != os.getpid():
+            self.__init__(self.url, self.key, self.queue.maxsize)
         parent = self.parent.get()
         uid = str(uuid4())
         start = time.monotonic_ns()
         trace, root = (parent[0], parent[1]) if parent else (uid, start)
-        token = self.parent.set((trace, root, uid))
+        root_start = parent[3] if parent else datetime.now(UTC).isoformat()
+        token = self.parent.set((trace, root, uid, root_start))
         status = "success"
         try:
             yield uid
@@ -95,9 +157,32 @@ class Monitor:
         finally:
             self.parent.reset(token)
             try:
+                if self.stop.is_set():
+                    raise queue.Full
+                clean = None
+                if usage is not None:
+                    clean = {
+                        k: usage[k]
+                        for k in ("input_tokens", "cached_tokens", "output_tokens")
+                        if type(usage.get(k)) is int and usage[k] >= 0
+                    }
+                    clean["model"] = (
+                        "fixture" if usage.get("model") == "fixture" else "unknown"
+                    )
+                    clean["cached_in_input"] = usage.get("cached_in_input") is not False
                 self.queue.put_nowait(
                     {
                         "trace": trace,
+                        "root_start": root_start,
+                        "usage": clean,
+                        "attempt": attempt if type(attempt) is int else 1,
+                        "invocation_id": str(UUID(str(invocation_id)))
+                        if invocation_id
+                        else None,
+                        "links": [str(UUID(str(link))) for link in links][:32],
+                        "first_token_ms": first_token_ms
+                        if type(first_token_ms) is int
+                        else None,
                         "id": uid,
                         "parent": parent[2] if parent else None,
                         "offset_ms": (start - root) // 1000000,
@@ -112,5 +197,5 @@ class Monitor:
                         "status": status,
                     }
                 )
-            except queue.Full:
+            except Exception:  # noqa: BLE001 - instrumentation cannot replace a customer exception
                 self.drops += 1
