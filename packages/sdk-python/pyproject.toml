@@ -6,3 +6,6 @@ dependencies=["httpx"]
 [build-system]
 requires=["setuptools>=68"]
 build-backend="setuptools.build_meta"
+
+[project.optional-dependencies]
+frameworks=["langchain-core","langgraph"]

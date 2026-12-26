@@ -28,6 +28,8 @@ dev=[
     "mypy",
     "ruff",
     "httpx2>=2.18.2",
+    "langchain-core>=1.9.6",
+    "langgraph>=1.3.6",
 ]
 
 [tool.mypy]

@@ -1,0 +1,1 @@
+Run .venv/bin/python -m examples.support custom (or langchain or langgraph) with TRACELY_KEY set. All three examples use explicit spans. Automatic framework callbacks, stream aggregation and checkpoint tracking remain open.
