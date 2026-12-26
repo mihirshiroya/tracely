@@ -1,0 +1,23 @@
+[project]
+name="tracely"
+version="0.1.0"
+requires-python=">=3.12,<3.13"
+dependencies=["fastapi","uvicorn","psycopg[binary]","tracely-domain"]
+
+[tool.uv.workspace]
+members=["packages/domain"]
+
+[tool.uv.sources]
+tracely-domain={workspace=true}
+
+[dependency-groups]
+dev=[
+    "pytest",
+    "httpx",
+    "mypy",
+    "ruff",
+    "httpx2>=2.18.2",
+]
+
+[tool.mypy]
+explicit_package_bases=true

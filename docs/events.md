@@ -1,0 +1,1 @@
+Synthetic refund events use start and end in milliseconds relative to request start. Policy retrieval and order lookup overlap. The order times out at 510 ms. The seeded claim is unsupported. Fresh, cached and output token prices per million USD are 2, 0.50 and 8. The tool fee is USD 0.01.

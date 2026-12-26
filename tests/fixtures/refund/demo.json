@@ -1,0 +1,9 @@
+{
+  "spans":[
+    {"name":"policy","start":0,"end":120,"status":"success"},
+    {"name":"order","start":10,"end":510,"status":"timeout"}
+  ],
+  "usage":{"fresh":800,"cached":200,"output":100,"fee":"0.01"},
+  "claims":[{"text":"Your refund is guaranteed.","supported":false}],
+  "expected":{"wall_ms":510,"calls":2,"timeouts":1,"unsupported":1,"usd":"0.0125"}
+}

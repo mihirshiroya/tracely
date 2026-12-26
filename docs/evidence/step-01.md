@@ -1,0 +1,1 @@
+Local make setup, migrate, seed, dev, lint and test passed with PostgreSQL 16. Two Python tests and one Vitest passed. make spike measured 250 inserts at 50/s, 229.376 bytes/row, 8192 index bytes, 65176 cluster WAL bytes and 5.63 ms p95 scheduled-to-commit latency. Hosted CI unverified.

@@ -1,0 +1,39 @@
+x-python: &python
+  image: python:3.12.14-slim
+  working_dir: /src
+  volumes: [".:/src:ro"]
+  environment:
+    DATABASE_URL: postgresql://postgres:${PG_PASSWORD}@db/tracely_test
+    PYTHONPATH: /src/.venv/lib/python3.12/site-packages
+  depends_on:
+    db: {condition: service_healthy}
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?run make setup}
+      POSTGRES_DB: tracely_test
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      retries: 20
+  api:
+    <<: *python
+    command: python -m uvicorn apps.api.main:app --host 0.0.0.0 --no-access-log --reload --reload-dir apps/api
+    ports: ["127.0.0.1:8000:8000"]
+  worker:
+    <<: *python
+    command: python -m apps.worker
+  provider:
+    <<: *python
+    command: python -m uvicorn apps.provider:provider --host 0.0.0.0 --no-access-log
+  web:
+    image: node:24.22.3-slim
+    working_dir: /src/apps/web
+    volumes: [".:/src:ro"]
+    command: node node_modules/vite/bin/vite.js --host 0.0.0.0 --configLoader runner
+    ports: ["127.0.0.1:5173:5173"]
+volumes:
+  pg:
