@@ -66,16 +66,14 @@ def evaluate_rules(db, minimum):
     from decimal import Decimal
     from math import ceil
 
-    from packages.domain.metrics import reconcile
+    from packages.domain.metrics import prices_at, rate_history, reconcile
 
     limits = db.execute(
         "select latency_ms,tool_error_percent,cost_usd from settings"
     ).fetchone()
     if not limits or all(v is None for v in limits):
         return
-    cards = db.execute(
-        "select model,id,fresh,cached,output,valid from rate_cards"
-    ).fetchall()
+    cards = rate_history(db)
     windows = [[], []]
     rows = db.execute("""select r.started, r.started>=date_trunc('minute',now())-interval '5 minutes',root.data,
         jsonb_agg(s.data) filter (where s.id<>s.trace) from trace_registry r
@@ -83,7 +81,7 @@ def evaluate_rules(db, minimum):
         where r.started>=date_trunc('minute',now())-interval '10 minutes' and r.started<date_trunc('minute',now())
         and root.data->>'status' in ('success','error') group by r.trace,r.started,root.data""")
     for started, latest, root, children in rows:
-        rates = {k: values for k, *values, valid in cards if started in valid}
+        rates = prices_at(cards, started)
         windows[int(latest)].append(reconcile({**root, "spans": children or []}, rates))
 
     def observe(window, name):

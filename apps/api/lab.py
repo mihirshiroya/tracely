@@ -1,8 +1,9 @@
 import hashlib
 import json
-from typing import Literal
+from typing import Annotated, Literal
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
@@ -26,10 +27,13 @@ def fingerprint(data):
 
 
 @router.post("/snapshots")
-def save(project: str, request: Request, draft: Draft):
+def save(
+    project: str,
+    request: Request,
+    draft: Draft,
+    idempotency_key: Annotated[UUID | None, Header()] = None,
+):
     actor = authorize(request, project, "engineer")
-    if project != "demo":
-        raise HTTPException(404)
     cases = [
         {
             "id": i,
@@ -48,6 +52,7 @@ def save(project: str, request: Request, draft: Draft):
     }
     uid = fingerprint(manifest)
     with scoped(project) as db:
+        bind_request(db, "snapshot", idempotency_key, uid)
         db.execute(
             "insert into snapshots(id,author,manifest) values(%s,%s,%s) on conflict do nothing",
             (uid, actor, Jsonb(manifest)),
@@ -121,3 +126,22 @@ def decide(
             (actor, decision),
         )
     return {"decision": decision}
+
+
+def bind_request(db, operation, key, uid):
+    if (
+        key is not None
+        and not db.execute(
+            """insert into publication_requests(operation,request_id,digest) values(%s,%s,%s)
+    on conflict do nothing returning digest""",
+            (operation, key, uid),
+        ).fetchone()
+        and (
+            db.execute(
+                "select digest from publication_requests where operation=%s and request_id=%s",
+                (operation, key),
+            ).fetchone()[0]
+            != uid
+        )
+    ):
+        raise HTTPException(409)

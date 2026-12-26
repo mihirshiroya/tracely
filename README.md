@@ -69,3 +69,13 @@ Use a runner-scoped client with `packages.runner.customer.work_pending(client, w
 The optional SDK callbacks are tested on Python 3.12 with langchain-core 1.9.6 and langgraph 1.3.6. Handlers sharing one Monitor deduplicate run IDs. Supply thread_id and checkpoint_id in callback metadata when available. The SDK exports keyed references for those fields and langgraph_node. References change when the ingestion key rotates. The trace detail view shows these references and langgraph_step.
 
 For joins, supply tracely_links in callback metadata as a list of up to 32 predecessor run UUIDs. The SDK keeps the framework parent separately. A failed sibling followed by the same node in the same step and checkpoint is treated as a retry. This inference can be ambiguous for simultaneous failures of identical parallel branches.
+
+### Project operations
+
+Administrators can create an organization with an initial project, manage project roles, cancel invitations and remove members under Models, tools and incidents. A member cannot change their own role. For managed login, bootstrap the first administrator before creating projects.
+
+Project rates are entered in USD per million tokens. Each immutable version is valid from its UTC effective time to the next version for the same model. The project rate supersedes the fixture default. Historical changes dirty the affected minute summaries. Reads rebuild unfinished summaries from source records, and the worker also processes them in batches. Durations are retained in the summaries for exact percentile calculations. The manual rebuild queues all source minutes. A reported amount overrides an estimate.
+
+Admins may configure staging or production publication triggers in Releases. Promoting a configured label requires an admin and atomically queues a comparison on that snapshot. Each run has its own budget. A production trigger runs after promotion and does not replace the pre-existing approval gate. Import and snapshot POST requests accept an optional UUID Idempotency-Key. Reusing the key for different published data returns 409.
+
+For interrupted customer runners, stop the runner first. Check the provider record. Submit any recovered result with the original claim token. If no result is recoverable, use Publication triggers and reservations. A charged attempt settles at the verified amount and is excluded from scoring. Only choose never dispatched with confirmation from the provider. That action invalidates the token and permits a fresh claim. Keep credentials and personal data out of the reference field. Unresolved calls remain reserved.

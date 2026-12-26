@@ -170,7 +170,16 @@ class Monitor:
                         if type(usage.get(k)) is int and usage[k] >= 0
                     }
                     clean["model"] = (
-                        "fixture" if usage.get("model") == "fixture" else "unknown"
+                        usage["model"]
+                        if usage.get("model")
+                        in (
+                            "fixture",
+                            "gpt-4o",
+                            "gpt-4o-mini",
+                            "gpt-4.1",
+                            "gpt-4.1-mini",
+                        )
+                        else "unknown"
                     )
                     clean["cached_in_input"] = usage.get("cached_in_input") is not False
                 self.queue.put_nowait(

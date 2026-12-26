@@ -18,7 +18,9 @@ router = APIRouter()
 
 
 class Usage(BaseModel):
-    model: Literal["fixture", "unknown"] = "unknown"
+    model: Literal[
+        "fixture", "unknown", "gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini"
+    ] = "unknown"
     input_tokens: int = Field(ge=0, le=10**12)
     cached_tokens: int = Field(ge=0, le=10**12)
     output_tokens: int = Field(ge=0, le=10**12)

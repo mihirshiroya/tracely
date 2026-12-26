@@ -1,3 +1,4 @@
+import { Administration } from "./Administration";
 import { project } from "./project";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -93,6 +94,7 @@ export function Operations({
               ))}
           {admin && (
             <>
+              <Administration />
               <h3>Delivery history</h3>
               <button
                 onClick={() =>

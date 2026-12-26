@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as HTTPError
 
 from apps.api.access import router
+from apps.api.accounting import router as accounting
 from apps.api.author import router as author
 from apps.api.experiments import router as experiments
 from apps.api.explorer import router as explorer
@@ -30,6 +31,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(accounting)
 
 
 def failure(request: Request, status: int):

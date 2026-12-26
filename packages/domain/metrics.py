@@ -19,7 +19,8 @@ def summarize(rows):
         if completed
         else None,
         "samples": len(observations),
-        "tool_failures": sum(
+        "tool_failures": sum(r.get("tool_failures", 0) for r in rows)
+        + sum(
             s["kind"] == "tool" and s["status"] in ("timeout", "error")
             for r in rows
             for s in r["spans"]
@@ -86,3 +87,15 @@ def reconcile(trace, rates):
         usd=str(sum(priced)) if priced and len(priced) == len(attempts) else None,
     )
     return trace
+
+
+def rate_history(db):
+    return db.execute("""select model,id,fresh,cached,output,valid * tstzrange(null,
+    (select min(effective) from project_rates p where p.model=r.model),'[)') from rate_cards r
+    union all select model,id::text,fresh,cached,output,
+    tstzrange(effective,lead(effective) over(partition by model order by effective),'[)')
+    from project_rates order by 6""").fetchall()
+
+
+def prices_at(cards, started):
+    return {model: values for model, *values, valid in cards if started in valid}

@@ -4,7 +4,8 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from apps.api.access import authorize, scoped
-from packages.domain.metrics import cost, reconcile, summarize
+from apps.api.accounting import observations as minute_rows
+from packages.domain.metrics import cost, prices_at, rate_history, reconcile, summarize
 
 router = APIRouter()
 
@@ -39,9 +40,7 @@ def traces(project, start, end, target=None, limit=None, before=None, cursor=Non
                     ],
                 }
             )
-        cards = db.execute(
-            "select model,id,fresh,cached,output,valid from rate_cards"
-        ).fetchall()
+        cards = rate_history(db)
         for root, children, started in db.execute(
             """
         with roots as (
@@ -55,9 +54,7 @@ def traces(project, start, end, target=None, limit=None, before=None, cursor=Non
         group by r.trace,r.data,r.started order by r.started desc,r.trace desc""",
             (start, end, target, target, before, cursor, limit),
         ):
-            prices = {
-                model: values for model, *values, valid in cards if started in valid
-            }
+            prices = prices_at(cards, started)
             result.append(
                 reconcile(
                     {
@@ -129,8 +126,11 @@ def metrics(
 ):
     authorize(request, project)
     start, end = window(start, end)
-    rows = traces(project, start, end)
-    previous = traces(project, start - (end - start), start)
+    rows = traces(project, start, end, limit=0) if project == "demo" else []
+    with scoped(project) as db:
+        all_rows = minute_rows(db, start - (end - start), end)
+    rows.extend(r for r in all_rows if r["started"] >= start)
+    previous = [r for r in all_rows if r["started"] < start]
     series = []
     for i in range(12):
         left = start + (end - start) * i / 12

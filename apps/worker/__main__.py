@@ -1,10 +1,12 @@
 import random
 import time
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 from psycopg.types.json import Jsonb
 
 from apps.api.access import connect, scoped
+from apps.api.accounting import observations
 from apps.api.privacy import sample
 from apps.worker.delivery import dispatch
 from apps.worker.schedule import due
@@ -59,6 +61,9 @@ if __name__ == "__main__":
                     due(project)
                     with scoped(project) as db:
                         maintain(db)
+                    with scoped(project) as db:
+                        now = datetime.now(UTC)
+                        observations(db, now - timedelta(days=62), now, 60)
                         sample(db, project)
                         db.execute(
                             "delete from jobs where body is null and created<now()-interval '48 hours'"

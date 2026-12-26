@@ -21,6 +21,7 @@ export function Releases({ admin }: { admin: boolean }) {
     queryKey: ["history"],
     queryFn: () => api(base + "/experiments"),
   });
+  const [publication, onPublish] = useState(false);
   const [recurring, repeat] = useState(false);
   const schedules = useQuery<
     {
@@ -189,6 +190,14 @@ export function Releases({ admin }: { admin: boolean }) {
               e.preventDefault();
               const fields = Object.fromEntries(new FormData(e.currentTarget));
               perform(async () => {
+                if (admin && publication) {
+                  await api(base + "/publication-rules/" + label, "PUT", {
+                    ...fields,
+                    snapshot,
+                  });
+                  report("Enabled comparisons on " + label + " publication");
+                  return;
+                }
                 if (admin && recurring) {
                   await api(base + "/schedules", "POST", {
                     ...fields,
@@ -240,9 +249,23 @@ export function Releases({ admin }: { admin: boolean }) {
                 <input
                   type="checkbox"
                   checked={recurring}
-                  onChange={(e) => repeat(e.target.checked)}
+                  onChange={(e) => {
+                    repeat(e.target.checked);
+                    onPublish(false);
+                  }}
                 />{" "}
                 Schedule recurring runs
+              </label>
+            )}
+            {admin && selected?.prompt && !recurring && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={publication}
+                  onChange={(e) => onPublish(e.target.checked)}
+                />
+                Compare every new {label} publication using this budget per run
+                (admin promotions only)
               </label>
             )}
             {admin && recurring && (
@@ -266,7 +289,11 @@ export function Releases({ admin }: { admin: boolean }) {
               </>
             )}
             <button disabled={pending}>
-              {admin && recurring ? "Create schedule" : "Queue comparison"}
+              {admin && publication
+                ? "Enable publication trigger"
+                : admin && recurring
+                  ? "Create schedule"
+                  : "Queue comparison"}
             </button>
           </form>
         </>

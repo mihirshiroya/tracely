@@ -42,6 +42,11 @@ with sync_playwright() as p:
     page.get_by_text("No active schedules").wait_for()
     page.get_by_text("Models, tools and incidents", exact=False).click()
     page.get_by_text("Download trace metadata").wait_for()
+    page.get_by_text("Rate history and metrics", exact=True).click()
+    page.get_by_text("Rebuild minute summaries", exact=True).click()
+    page.get_by_text("Minutes queued for rebuild", exact=False).wait_for()
+    page.get_by_text("Members and organizations", exact=True).click()
+    page.get_by_label("Organization ID", exact=True).wait_for()
     print("Verified dataset publication and administration")
     from uuid import uuid4
 

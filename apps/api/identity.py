@@ -173,3 +173,74 @@ def accept(project: str, request: Request):
         ).fetchone()[0]:
             raise HTTPException(404)
     return {"id": project}
+
+
+class Organization(NewProject):
+    initial: str = Field(pattern="^[a-z][a-z0-9-]{2,48}$")
+
+
+@router.post("/v1/projects/{project}/organizations")
+def found(project: str, request: Request, data: Organization):
+    authorize(request, project, "admin")
+    try:
+        with connect() as db:
+            if not db.execute(
+                "select found_organization(%s,%s,%s)",
+                (digest(request.cookies["sid"]), data.name, data.initial),
+            ).fetchone()[0]:
+                raise HTTPException(403)
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(409) from exc
+    return {"organization": data.name, "id": data.initial}
+
+
+@router.get("/v1/projects/{project}/members")
+def members(project: str, request: Request):
+    authorize(request, project, "admin")
+    with scoped(project) as db:
+        return [
+            {"subject": subject, "role": role, "pending": pending}
+            for subject, role, pending in db.execute(
+                """select subject,role,false from memberships union all
+            select subject,role,true from invitations where expires>now() order by 1"""
+            )
+        ]
+
+
+class MemberChange(BaseModel):
+    subject: str = Field(max_length=80)
+    action: Literal["viewer", "reviewer", "engineer", "admin", "remove", "revoke"]
+
+
+@router.post("/v1/projects/{project}/members")
+def change_member(project: str, request: Request, data: MemberChange):
+    actor = authorize(request, project, "admin")
+    with scoped(project) as db:
+        db.execute("select pg_advisory_xact_lock(9,hashtext(%s))", (project,))
+        if (
+            data.subject == actor
+            or not db.execute(
+                "select 1 from memberships where subject=%s and role='admin'", (actor,)
+            ).fetchone()
+        ):
+            raise HTTPException(403)
+        if data.action == "revoke":
+            result = db.execute(
+                "delete from invitations where subject=%s", (data.subject,)
+            )
+        elif data.action == "remove":
+            result = db.execute(
+                "delete from memberships where subject=%s", (data.subject,)
+            )
+        else:
+            result = db.execute(
+                "update memberships set role=%s where subject=%s",
+                (data.action, data.subject),
+            )
+        if not result.rowcount:
+            raise HTTPException(404)
+        db.execute(
+            "insert into audit(actor,action) values(%s,%s)",
+            (actor, f"member {data.action} {data.subject}"),
+        )
+    return {"updated": True}

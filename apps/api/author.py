@@ -1,15 +1,16 @@
 import csv
 import io
 import json
-from typing import Literal
-from uuid import UUID
+from typing import Annotated, Literal
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from apps.api.access import authorize, scoped
-from apps.api.lab import fingerprint
+from apps.api.experiments import Experiment, enqueue, validate_config
+from apps.api.lab import bind_request, fingerprint
 from packages.domain.checks import validate_schema
 
 router = APIRouter(prefix="/v1/projects/{project}")
@@ -23,6 +24,8 @@ class Import(BaseModel):
 
 
 class Case(BaseModel):
+    tags: list[str] = Field(default_factory=list, max_length=32)
+    tool: str | None = Field(None, max_length=4096)
     output_schema: dict | None = None
 
     @field_validator("output_schema")
@@ -42,7 +45,12 @@ class Case(BaseModel):
 
 
 @router.post("/imports")
-def upload(project: str, request: Request, draft: Import):
+def upload(
+    project: str,
+    request: Request,
+    draft: Import,
+    idempotency_key: Annotated[UUID | None, Header()] = None,
+):
     actor = authorize(request, project, "engineer")
     cases: list[dict] = []
     errors = []
@@ -77,6 +85,7 @@ def upload(project: str, request: Request, draft: Import):
     manifest = {"source": "import", "consent": True, "cases": cases}
     uid = fingerprint(manifest)
     with scoped(project) as db:
+        bind_request(db, "import", idempotency_key, uid)
         db.execute(
             "insert into snapshots(id,author,manifest) values(%s,%s,%s) on conflict do nothing",
             (uid, actor, Jsonb(manifest)),
@@ -164,6 +173,25 @@ def promote(
         db.execute(
             "insert into audit(actor,action) values(%s,%s)", (actor, "promote " + label)
         )
+        rule = db.execute(
+            "select config from publication_rules where label=%s for share", (label,)
+        ).fetchone()
+        if rule:
+            authorize(request, project, "admin")
+            trigger = uuid5(
+                NAMESPACE_URL,
+                f"tracely/{project}/{label}/{previous + 1}/{data.snapshot}",
+            )
+            run = enqueue(
+                db,
+                Experiment.model_validate({**rule[0], "snapshot": data.snapshot}),
+                trigger,
+            )
+            return {
+                "revision": previous + 1,
+                "snapshot": data.snapshot,
+                "experiment": run["id"],
+            }
     return {"revision": previous + 1, "snapshot": data.snapshot}
 
 
@@ -214,3 +242,50 @@ def derive(project: str, trace: UUID, request: Request, data: Derived):
             (actor, "create case " + uid),
         )
     return {"id": uid}
+
+
+@router.put("/publication-rules/{label}")
+def publication_rule(
+    project: str,
+    label: Literal["staging", "production"],
+    request: Request,
+    data: Experiment,
+):
+    actor = authorize(request, project, "admin")
+    validate_config(data)
+    with scoped(project) as db:
+        db.execute(
+            "select pg_advisory_xact_lock(hashtext(%s))", (project + ":" + label,)
+        )
+        db.execute(
+            """insert into publication_rules(label,config) values(%s,%s)
+        on conflict(project_id,label) do update set config=excluded.config""",
+            (label, Jsonb(data.model_dump(mode="json", exclude={"snapshot"}))),
+        )
+        db.execute(
+            "insert into audit(actor,action) values(%s,%s)",
+            (actor, "enable publication trigger " + label),
+        )
+    return {"enabled": True}
+
+
+@router.get("/publication-rules")
+def rules(project: str, request: Request):
+    authorize(request, project, "admin")
+    with scoped(project) as db:
+        return dict(db.execute("select label,config from publication_rules").fetchall())
+
+
+@router.delete("/publication-rules/{label}")
+def stop_rule(project: str, label: Literal["staging", "production"], request: Request):
+    actor = authorize(request, project, "admin")
+    with scoped(project) as db:
+        db.execute(
+            "select pg_advisory_xact_lock(hashtext(%s))", (project + ":" + label,)
+        )
+        db.execute("delete from publication_rules where label=%s", (label,))
+        db.execute(
+            "insert into audit(actor,action) values(%s,%s)",
+            (actor, "disable publication trigger " + label),
+        )
+    return {"enabled": False}

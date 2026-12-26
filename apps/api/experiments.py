@@ -161,72 +161,75 @@ def claim(uid: UUID, request: Request):
 @router.post("/v1/runner/{uid}/submit")
 def submit(uid: UUID, request: Request, data: Submission):
     with scoped(machine(request, "runner")) as db:
-        config, state, spent, reserved, total = lock(db, uid)
-        row = db.execute(
-            "select case_id,result from trials where experiment=%s and token=%s",
-            (uid, data.token),
-        ).fetchone()
-        if not row:
-            raise HTTPException(404)
-        if row[1]:
-            return row[1]
-        maximum = Decimal(config["max_per_trial"])
-        if data.usd > maximum or state != "running":
-            raise HTTPException(409)
-        case = db.execute(
-            "select manifest->'cases'->%s from snapshots where id=%s",
-            (row[0], config["snapshot"]),
-        ).fetchone()[0]
-        result = evaluate(case, data.output, data.tools)
-        if data.status != "success":
-            result.update(
-                passed=None if data.status == "infrastructure" else False,
-                reason=data.status,
-            )
+        return record(db, uid, data)
+
+
+def record(db, uid, data):
+    config, state, spent, reserved, total = lock(db, uid)
+    row = db.execute(
+        "select case_id,result from trials where experiment=%s and token=%s",
+        (uid, data.token),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404)
+    if row[1]:
+        return row[1]
+    maximum = Decimal(config["max_per_trial"])
+    if data.usd > maximum or state != "running":
+        raise HTTPException(409)
+    case = db.execute(
+        "select manifest->'cases'->%s from snapshots where id=%s",
+        (row[0], config["snapshot"]),
+    ).fetchone()[0]
+    result = evaluate(case, data.output, data.tools)
+    if data.status != "success":
         result.update(
-            latency_ms=data.latency_ms,
-            usd=str(data.usd),
-            status=data.status,
-            critical_violation=case.get("severity") == "critical"
-            and data.status == "success"
-            and result["passed"] is False,
+            passed=None if data.status == "infrastructure" else False,
+            score=None if data.status == "infrastructure" else 0,
+            reason=data.status,
         )
-        db.execute(
-            "update trials set result=%s where experiment=%s and token=%s",
-            (Jsonb(result), uid, data.token),
-        )
-        completed = db.execute(
-            "select count(*) from trials where experiment=%s and result is not null",
-            (uid,),
-        ).fetchone()[0]
-        if completed == total:
-            state = "completed"
-            trials = [
-                {"case": i, "variant": v, "repetition": r, **score}
-                for i, v, r, score in db.execute(
-                    "select case_id,variant,repetition,result from trials where experiment=%s",
-                    (uid,),
-                )
-            ]
-            gate_result = gate(
-                trials,
-                "candidate",
-                total // (2 * config["repetitions"]),
-                config["repetitions"],
+    result.update(
+        latency_ms=data.latency_ms,
+        usd=str(data.usd),
+        status=data.status,
+        critical_violation=case.get("severity") == "critical"
+        and data.status == "success"
+        and result["passed"] is False,
+    )
+    db.execute(
+        "update trials set result=%s where experiment=%s and token=%s",
+        (Jsonb(result), uid, data.token),
+    )
+    completed = db.execute(
+        "select count(*) from trials where experiment=%s and result is not null",
+        (uid,),
+    ).fetchone()[0]
+    if completed == total:
+        state = "completed"
+        trials = [
+            {"case": i, "variant": v, "repetition": r, **score}
+            for i, v, r, score in db.execute(
+                "select case_id,variant,repetition,result from trials where experiment=%s",
+                (uid,),
             )
-            report = {"provider": "customer", **config, "gate": gate_result}
-            db.execute(
-                "insert into runs(id,snapshot,report) values(%s,%s,%s)",
-                (str(uid), config["snapshot"], Jsonb(report)),
-            )
-        elif reserved == maximum and spent + data.usd + maximum > Decimal(
-            config["budget"]
-        ):
-            state = "budget_stopped"
-        db.execute(
-            "update experiments set reserved=reserved-%s,spent=spent+%s,state=%s where id=%s",
-            (maximum, data.usd, state, uid),
+        ]
+        gate_result = gate(
+            trials,
+            "candidate",
+            total // (2 * config["repetitions"]),
+            config["repetitions"],
         )
+        report = {"provider": "customer", **config, "gate": gate_result}
+        db.execute(
+            "insert into runs(id,snapshot,report) values(%s,%s,%s)",
+            (str(uid), config["snapshot"], Jsonb(report)),
+        )
+    elif reserved == maximum and spent + data.usd + maximum > Decimal(config["budget"]):
+        state = "budget_stopped"
+    db.execute(
+        "update experiments set reserved=reserved-%s,spent=spent+%s,state=%s where id=%s",
+        (maximum, data.usd, state, uid),
+    )
     return result
 
 
@@ -387,3 +390,70 @@ def pending(request: Request):
             and exists(select 1 from trials t where t.experiment=e.id and t.token is null)
             order by e.created limit 50""")
         ]
+
+
+class Settlement(BaseModel):
+    token: UUID
+    decision: Literal["not_dispatched", "charged"]
+    reference: str = Field(pattern="^[A-Za-z0-9._-]{1,100}$")
+    usd: Decimal = Field(ge=0, max_digits=24, decimal_places=12)
+
+
+@router.get("/v1/projects/{project}/reservations")
+def reservations(project: str, request: Request):
+    authorize(request, project, "admin")
+    with scoped(project) as db:
+        return [
+            {"experiment": e, "token": t, "claimed": c, "maximum": m}
+            for e, t, c, m in db.execute("""
+        select experiment,token,claimed,manifest->>'max_per_trial' from trials join experiments on experiment=id
+        where token is not null and result is null and state='running' order by claimed limit 100""")
+        ]
+
+
+@router.post("/v1/projects/{project}/experiments/{uid}/settle")
+def settle(project: str, uid: UUID, request: Request, data: Settlement):
+    actor = authorize(request, project, "admin")
+    with scoped(project) as db:
+        config, state, *_ = lock(db, uid)
+        if (
+            state != "running"
+            or not db.execute(
+                "select 1 from trials where experiment=%s and token=%s and result is null",
+                (uid, data.token),
+            ).fetchone()
+        ):
+            raise HTTPException(409)
+        if data.decision == "not_dispatched":
+            if data.usd:
+                raise HTTPException(422)
+            db.execute(
+                "update trials set token=null,claimed=null where experiment=%s and token=%s",
+                (uid, data.token),
+            )
+            db.execute(
+                "update experiments set reserved=reserved-%s where id=%s",
+                (Decimal(config["max_per_trial"]), uid),
+            )
+        else:
+            record(
+                db,
+                uid,
+                Submission(
+                    output=None,
+                    tools=None,
+                    token=data.token,
+                    usd=data.usd,
+                    latency_ms=0,
+                    status="infrastructure",
+                ),
+            )
+        db.execute(
+            "insert into settlements(token,actor,decision,reference) values(%s,%s,%s,%s)",
+            (data.token, actor, data.decision, data.reference),
+        )
+        db.execute(
+            "insert into audit(actor,action) values(%s,%s)",
+            (actor, f"settle {uid} {data.decision} {data.reference}"),
+        )
+    return {"settled": True}
