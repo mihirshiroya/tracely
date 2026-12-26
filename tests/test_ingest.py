@@ -46,11 +46,10 @@ def test_ingest():
 
 
 def test_worker():
-    from apps.worker.__main__ import process
+    from tests.worker_helpers import drain
 
     uid = submit()
-    while process("demo"):
-        pass
+    drain("demo")
     with scoped("demo") as db:
         assert db.execute(
             "select count(*) from spans where trace=%s", (uid,)

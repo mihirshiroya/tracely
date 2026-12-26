@@ -53,3 +53,7 @@ Delivery history is local by default. Optional environment configuration binds o
 ## Database upgrades
 
 `make migrate` runs Alembic. The baseline adopts the original numbered SQL ledger. Add subsequent revisions under packages/db/alembic/versions. The runtime role must be separate from the operator executing migrations. The local Compose database is for synthetic tests only.
+
+## Before pushing
+
+Commit locally, stop the development stack with `docker compose stop`, then run `scripts/prepush.sh` on Linux with Chromium installed. It builds an archive of HEAD in a temporary sibling directory, installs from both lockfiles, migrates a disposable PostgreSQL database, builds and tests the app, compares generated types, checks the gate and runs the Chromium journey including axe. It removes its own temporary files and volumes on exit. Run `make dev` to start your original stack again. Push only the checked commit and verify its GitHub Actions result.

@@ -57,3 +57,51 @@ export function Lab() {
     </details>
   );
 }
+
+export function TraceCase({ trace }: { trace: string }) {
+  const [notice, report] = useState("");
+  return (
+    <details>
+      <summary>Save sanitized case</summary>
+      <p>
+        Review and redact the text manually. Captured payloads are never copied
+        automatically. Deleting this source invalidates its snapshot.
+      </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const data = new FormData(e.currentTarget);
+          api(base + "/traces/" + trace + "/cases", "POST", {
+            case: {
+              external_id: trace,
+              input: data.get("input"),
+              expected: data.get("expected"),
+              evidence: data.get("evidence"),
+            },
+            consent: true,
+          })
+            .then((r) => report("Snapshot " + r.id))
+            .catch(() => report("Unable to save case"));
+        }}
+      >
+        <label>
+          Sanitized input
+          <textarea name="input" required />
+        </label>
+        <label>
+          Expected output
+          <textarea name="expected" required />
+        </label>
+        <label>
+          Evidence
+          <textarea name="evidence" />
+        </label>
+        <label>
+          <input type="checkbox" required />I approve this sanitized example
+        </label>
+        <button>Freeze example</button>
+      </form>
+      <code role="status">{notice}</code>
+    </details>
+  );
+}

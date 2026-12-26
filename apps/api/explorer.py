@@ -131,8 +131,19 @@ def metrics(
     start, end = window(start, end)
     rows = traces(project, start, end)
     previous = traces(project, start - (end - start), start)
+    series = []
+    for i in range(12):
+        left = start + (end - start) * i / 12
+        right = start + (end - start) * (i + 1) / 12
+        observations = [
+            r
+            for r in rows
+            if r["traffic"] == "development" and left <= r["started"] < right
+        ]
+        series.append({"start": left, "end": right, **summarize(observations)})
     return {
         scope: {
+            "series": series if scope == "development" else [],
             **summarize([r for r in rows if r["traffic"] == scope]),
             "previous": summarize([r for r in previous if r["traffic"] == scope])
             if scope != "demo"
@@ -181,7 +192,7 @@ def incidents(project: str, request: Request):
     authorize(request, project)
     with scoped(project) as db:
         return db.execute(
-            "select observed,state from incidents order by observed desc limit 50"
+            "select observed,signal||' '||state from incidents order by observed desc limit 50"
         ).fetchall()
 
 

@@ -3,8 +3,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 from apps.api.access import scoped
-from apps.worker.__main__ import process
 from tests.test_access import login
+from tests.worker_helpers import drain
 
 
 def test_receipts_cost_and_time():
@@ -57,8 +57,7 @@ def test_receipts_cost_and_time():
         ).status_code
         == 202
     )
-    while process("demo"):
-        pass
+    drain("demo")
     trace = c.get("/v1/projects/demo/traces/" + root).json()
     assert len(trace["spans"]) == 1
     assert Decimal(trace["usd"]) == Decimal("0.0025")

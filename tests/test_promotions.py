@@ -77,3 +77,26 @@ def test_prompt_key_resolution():
     assert resolver.render(name, "123", "offline") == ("Verify 123 before refund.", uid)
     assert resolver.render("missing", "123", "offline") == ("offline", None)
     assert client.get(path + "/" + uid).status_code == 404
+
+
+def test_provenance():
+    from tests.test_ingest import submit
+    from tests.worker_helpers import drain
+
+    uid = submit()
+    drain("demo")
+    c = login()
+    url = "/v1/projects/demo/traces/" + uid
+    data = {
+        "consent": True,
+        "case": {
+            "external_id": "order",
+            "input": "Sanitized request",
+            "expected": "defer",
+        },
+    }
+    saved = c.post(url + "/cases", json=data).json()["id"]
+    assert c.get(path + "/" + saved).json()["trace"] == uid
+    assert c.delete(url).is_success
+    assert c.get(path + "/" + saved).status_code == 410
+    assert c.post(url + "/cases", json=data).status_code == 404

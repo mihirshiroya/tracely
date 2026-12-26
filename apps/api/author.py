@@ -2,13 +2,15 @@ import csv
 import io
 import json
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from apps.api.access import authorize, scoped
 from apps.api.lab import fingerprint
+from packages.domain.checks import validate_schema
 
 router = APIRouter(prefix="/v1/projects/{project}")
 
@@ -21,6 +23,13 @@ class Import(BaseModel):
 
 
 class Case(BaseModel):
+    output_schema: dict | None = None
+
+    @field_validator("output_schema")
+    @classmethod
+    def check_schema(cls, value):
+        return validate_schema(value) if value is not None else None
+
     external_id: str = Field(pattern="^[a-zA-Z0-9_-]{1,80}$")
     input: str = Field(min_length=1, max_length=4096)
     expected: str = Field(min_length=1, max_length=4096)
@@ -173,3 +182,35 @@ def prompt(project: str, label: str, request: Request):
     if not row:
         raise HTTPException(404)
     return {"snapshot": row[0], "revision": row[1], "template": row[2]}
+
+
+class Derived(BaseModel):
+    case: Case
+    consent: Literal[True]
+
+
+@router.post("/traces/{trace}/cases")
+def derive(project: str, trace: UUID, request: Request, data: Derived):
+    actor = authorize(request, project, "engineer")
+    manifest = {
+        "source": "trace",
+        "trace": str(trace),
+        "consent": True,
+        "cases": [{"id": 0, **data.case.model_dump()}],
+    }
+    uid = fingerprint(manifest)
+    with scoped(project) as db:
+        db.execute("select pg_advisory_xact_lock(hashtext(%s))", (str(trace),))
+        if not db.execute(
+            "select 1 from spans where trace=%s and id=trace", (trace,)
+        ).fetchone():
+            raise HTTPException(404)
+        db.execute(
+            "insert into snapshots(id,author,manifest) values(%s,%s,%s) on conflict do nothing",
+            (uid, actor, Jsonb(manifest)),
+        )
+        db.execute(
+            "insert into audit(actor,action) values(%s,%s)",
+            (actor, "create case " + uid),
+        )
+    return {"id": uid}

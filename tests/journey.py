@@ -8,6 +8,7 @@ with sync_playwright() as p:
     page.set_default_timeout(8000)
     page.goto("http://localhost:5173")
     page.get_by_text("Enter as admin").click()
+    page.get_by_text("Development volume · UTC").wait_for()
     page.get_by_text("Errors & timeouts").click()
     page.locator("summary").filter(has_text="order").first.click()
     assert page.get_by_text("tool · Started", exact=False).first.is_visible()
@@ -40,6 +41,12 @@ with sync_playwright() as p:
     page.get_by_text("No matching requests.").wait_for()
     assert not page.get_by_text("Refund request").count()
     page.get_by_label("Project", exact=True).select_option("demo")
+    page.get_by_text("Refund request", exact=True).wait_for()
+    page.get_by_text("Filter by interval").click()
+    page.locator("details").filter(has_text="Filter by interval").get_by_role(
+        "button"
+    ).last.click()
+    page.get_by_text("Clear interval").click()
     page.get_by_text("Refund request", exact=True).wait_for()
     page.add_script_tag(path="node_modules/axe-core/axe.min.js")
     violations = page.evaluate(

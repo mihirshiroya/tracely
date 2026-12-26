@@ -43,6 +43,9 @@ export function Settings() {
             )
               return;
             api(project + "/settings", "PUT", {
+              latency_ms: f.get("latency_ms") || null,
+              tool_error_percent: f.get("tool_error_percent") || null,
+              cost_usd: f.get("cost_usd") || null,
               ...policy,
               capture: f.has("capture"),
               judging: f.has("judging"),
@@ -74,6 +77,38 @@ export function Settings() {
               </label>
             ))}
           </div>
+          <p>
+            Optional five-minute thresholds. Leave blank to disable a signal.
+          </p>
+          <label>
+            p95 latency (ms)
+            <input
+              type="number"
+              min="1"
+              name="latency_ms"
+              defaultValue={d.latency_ms ?? ""}
+            />
+          </label>
+          <label>
+            Tool failures (%)
+            <input
+              type="number"
+              min="0"
+              max="100"
+              name="tool_error_percent"
+              defaultValue={d.tool_error_percent ?? ""}
+            />
+          </label>
+          <label>
+            Cost USD
+            <input
+              type="number"
+              step="any"
+              min="0"
+              name="cost_usd"
+              defaultValue={d.cost_usd ?? ""}
+            />
+          </label>
           <button>Save policy</button>
         </form>
       )}

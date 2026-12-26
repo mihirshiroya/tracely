@@ -4,7 +4,7 @@ import { selected, project, switchProject } from "./project";
 import { Releases } from "./Releases";
 import { Operations } from "./Operations";
 import { Review } from "./Review";
-import { Lab } from "./Lab";
+import { Lab, TraceCase } from "./Lab";
 import { Metrics } from "./Metrics";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -81,14 +81,22 @@ function App() {
   const [key, show] = useState("");
   const [page, seek] = useState("");
   const [hours, range] = useState(24);
+  const slice =
+    params.get("from") && params.get("until")
+      ? new URLSearchParams({
+          start: params.get("from")!,
+          end: params.get("until")!,
+        }).toString()
+      : "";
   const data = useQuery<Trace[]>({
-    queryKey: ["traces", role, page, hours],
+    queryKey: ["traces", role, page, hours, slice],
     enabled: !!role,
     queryFn: () =>
       api(
         project +
-          "/traces?start=" +
-          new Date(Date.now() - hours * 3600000).toISOString() +
+          "/traces?" +
+          (slice ||
+            "start=" + new Date(Date.now() - hours * 3600000).toISOString()) +
           page,
       ),
     refetchInterval: 15000,
@@ -96,6 +104,7 @@ function App() {
   const filter = params.get("q") || "";
   const rows = (data.data || []).filter(
     (t) =>
+      (!slice || t.traffic === "development") &&
       JSON.stringify(t).toLowerCase().includes(filter.toLowerCase()) &&
       (!params.has("errors") ||
         [t, ...t.spans].some((s) => ["timeout", "error"].includes(s.status))),
@@ -232,6 +241,7 @@ function App() {
                 value={hours}
                 onChange={(e) => {
                   range(Number(e.target.value));
+                  set({});
                   seek("");
                 }}
               >
@@ -242,9 +252,24 @@ function App() {
                 ))}
               </select>
             </label>
+            {slice && (
+              <button
+                onClick={() => {
+                  set({});
+                  seek("");
+                }}
+              >
+                Clear interval
+              </button>
+            )}
             <Metrics
+              onWindow={(from, until) => {
+                seek("");
+                set({ from, until });
+              }}
               hours={hours}
               filter={(v) => {
+                seek("");
                 set({ q: v });
               }}
             />
@@ -409,6 +434,10 @@ function App() {
                   {trace.captured && role !== "viewer" && (
                     <Payload key={trace.id} trace={trace.id} span={trace.id} />
                   )}
+                  {trace.traffic === "development" &&
+                    ["engineer", "admin"].includes(role) && (
+                      <TraceCase key={trace.id} trace={trace.id} />
+                    )}
                   <h3>Waterfall · {duration(trace.duration_ms)}</h3>
                   {trace.spans.map((s, i) => (
                     <details key={i}>

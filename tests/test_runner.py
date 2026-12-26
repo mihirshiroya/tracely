@@ -58,6 +58,9 @@ def test_reservation():
         assert c.post(base + "/submit", headers=auth, json=result).is_success
     report = c.get(path + "/" + r["id"]).json()
     assert report["completed"] == 1 and report["state"] == "budget_stopped"
+    assert c.post(path + "/" + r["id"] + "/resume", json={"maximum": "2"}).is_success
+    assert len(c.get(path + "/" + r["id"] + "/results").json()) == 1
+    assert c.post(base + "/claim", headers=auth).json()["token"] != claimed[0]["token"]
     assert c.post("/v1/ingest/batches", headers=auth, json={}).status_code == 401
 
 
@@ -108,3 +111,24 @@ def test_customer_workflow():
     assert work(runner, run, workflow) == "completed"
     assert len(count) == 4
     assert submit(client("ci"), body, trigger, "demo", 5) == 2
+
+
+def test_json_checks():
+    import pytest
+
+    from packages.domain.checks import validate_schema
+
+    case = {
+        "expected": "JSON",
+        "output_schema": {
+            "type": "object",
+            "properties": {"price": {"type": "number"}},
+            "required": ["price"],
+            "additionalProperties": False,
+        },
+    }
+    assert evaluate(case, '{"price":0}', [])["passed"]
+    assert not evaluate(case, '{"price":null}', [])["passed"]
+    assert not evaluate(case, "bad", [])["passed"]
+    with pytest.raises(ValueError):
+        validate_schema({"$ref": "https://example.com/schema"})

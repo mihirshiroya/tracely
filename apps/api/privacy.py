@@ -1,5 +1,6 @@
 import json
 import os
+from decimal import Decimal
 from uuid import UUID
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -12,6 +13,11 @@ router = APIRouter(prefix="/v1/projects/{project}")
 
 
 class Settings(BaseModel):
+    latency_ms: int | None = Field(default=None, gt=0, le=86400000)
+    tool_error_percent: int | None = Field(default=None, ge=0, le=100)
+    cost_usd: Decimal | None = Field(
+        default=None, gt=0, max_digits=24, decimal_places=12
+    )
     capture: bool = False
     judging: bool = False
     content_days: int = Field(default=7, ge=1, le=7)
@@ -47,8 +53,8 @@ def save(project: str, request: Request, data: Settings) -> Settings:
         db.execute("select pg_advisory_xact_lock(hashtext(%s))", (project,))
         db.execute("delete from settings")
         db.execute(
-            """insert into settings(capture,judging,content_days,metadata_days,quota,sample_percent,error_percent,min_requests)
-        values(%(capture)s,%(judging)s,%(content_days)s,%(metadata_days)s,%(quota)s,%(sample_percent)s,%(error_percent)s,%(min_requests)s)""",
+            """insert into settings(capture,judging,content_days,metadata_days,quota,sample_percent,error_percent,min_requests,latency_ms,tool_error_percent,cost_usd)
+        values(%(capture)s,%(judging)s,%(content_days)s,%(metadata_days)s,%(quota)s,%(sample_percent)s,%(error_percent)s,%(min_requests)s,%(latency_ms)s,%(tool_error_percent)s,%(cost_usd)s)""",
             data.model_dump(),
         )
         if not data.capture:

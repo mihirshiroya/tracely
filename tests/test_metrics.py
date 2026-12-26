@@ -30,3 +30,23 @@ def test_dashboard():
     result = login("viewer").get("/v1/projects/demo/metrics").json()["demo"]
     assert result["tool_failures"] == 1
     assert Decimal(result["usd"]) == Decimal("0.0125")
+
+
+def test_window_links():
+    from tests.test_access import login
+    from tests.test_ingest import submit
+    from tests.worker_helpers import drain
+
+    client = login()
+    uid = submit()
+    drain("demo")
+    path = "/v1/projects/demo"
+    metrics = client.get(path + "/metrics").json()["development"]
+    assert sum(b["volume"] for b in metrics["series"]) == metrics["volume"]
+    last = metrics["series"][-1]
+    rows = client.get(
+        path + "/traces",
+        params={"start": last["start"], "end": last["end"], "limit": 500},
+    ).json()
+    assert any(r["id"] == uid for r in rows)
+    assert sum(r["traffic"] == "development" for r in rows) == last["volume"]

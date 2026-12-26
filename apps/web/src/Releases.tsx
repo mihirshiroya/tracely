@@ -17,6 +17,10 @@ export function Releases({ admin }: { admin: boolean }) {
   const [run, track] = useState("");
   const [msg, report] = useState("");
   const [pending, wait] = useState(false);
+  const runs = useQuery<{ id: string; state: string }[]>({
+    queryKey: ["history"],
+    queryFn: () => api(base + "/experiments"),
+  });
   const versions = useQuery<Version[]>({
     queryKey: ["snapshots"],
     queryFn: () => api(base + "/snapshots"),
@@ -178,6 +182,7 @@ export function Releases({ admin }: { admin: boolean }) {
                   { "Idempotency-Key": crypto.randomUUID() },
                 );
                 track(result.id);
+                runs.refetch();
               });
             }}
           >
@@ -210,6 +215,18 @@ export function Releases({ admin }: { admin: boolean }) {
           </form>
         </>
       )}
+      <select
+        aria-label="Recent comparisons"
+        value={run}
+        onChange={(e) => track(e.target.value)}
+      >
+        <option value="">Recent comparisons</option>
+        {runs.data?.map((r) => (
+          <option key={r.id} value={r.id}>
+            {r.state} · {r.id}
+          </option>
+        ))}
+      </select>
       <label>
         Run ID
         <input value={run} onChange={(e) => track(e.target.value)} />
@@ -221,6 +238,35 @@ export function Releases({ admin }: { admin: boolean }) {
             {progress.data.total} completed · USD {progress.data.spent} spent ·
             USD {progress.data.reserved} reserved
           </p>
+          <a
+            href={"/api" + base + "/experiments/" + run + "/results"}
+            download="scores.json"
+          >
+            Download scores
+          </a>
+          {admin &&
+            ["budget_stopped", "canceled"].includes(progress.data.state) && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const maximum = new FormData(e.currentTarget).get("budget");
+                  perform(async () => {
+                    await api(
+                      base + "/experiments/" + run + "/resume",
+                      "POST",
+                      { maximum },
+                    );
+                    await progress.refetch();
+                  });
+                }}
+              >
+                <label>
+                  Approved total USD
+                  <input name="budget" required />
+                </label>
+                <button>Resume unfinished trials</button>
+              </form>
+            )}
           {progress.data.gate ? (
             <pre>{JSON.stringify(progress.data.gate, null, 2)}</pre>
           ) : (

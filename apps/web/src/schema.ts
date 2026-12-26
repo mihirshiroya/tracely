@@ -433,7 +433,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/projects/{project}/experiments": {
+    "/v1/projects/{project}/traces/{trace}/cases": {
         parameters: {
             query?: never;
             header?: never;
@@ -441,6 +441,24 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        put?: never;
+        /** Derive */
+        post: operations["derive_v1_projects__project__traces__trace__cases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/experiments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Experiments */
+        get: operations["experiments_v1_projects__project__experiments_get"];
         put?: never;
         /** Create */
         post: operations["create_v1_projects__project__experiments_post"];
@@ -512,6 +530,40 @@ export interface paths {
         put?: never;
         /** Cancel */
         post: operations["cancel_v1_projects__project__experiments__uid__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/experiments/{uid}/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Results */
+        get: operations["results_v1_projects__project__experiments__uid__results_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/experiments/{uid}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume */
+        post: operations["resume_v1_projects__project__experiments__uid__resume_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -761,6 +813,56 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Budget */
+        Budget: {
+            /** Maximum */
+            maximum: number | string;
+        };
+        /** Case */
+        Case: {
+            /** Output Schema */
+            output_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** External Id */
+            external_id: string;
+            /** Input */
+            input: string;
+            /** Expected */
+            expected: string;
+            /**
+             * Evidence
+             * @default
+             */
+            evidence: string;
+            /**
+             * Severity
+             * @default normal
+             * @enum {string}
+             */
+            severity: "normal" | "critical";
+            /**
+             * Split
+             * @default development
+             * @enum {string}
+             */
+            split: "development" | "held-out";
+            /** Required Tools */
+            required_tools?: string[];
+            /** Forbidden Tools */
+            forbidden_tools?: string[];
+            /** Ordered Tools */
+            ordered_tools?: string[];
+        };
+        /** Derived */
+        Derived: {
+            case: components["schemas"]["Case"];
+            /**
+             * Consent
+             * @constant
+             */
+            consent: true;
+        };
         /** Draft */
         Draft: {
             /**
@@ -839,7 +941,62 @@ export interface components {
             note: string;
         };
         /** Settings */
-        Settings: {
+        "Settings-Input": {
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /** Tool Error Percent */
+            tool_error_percent?: number | null;
+            /** Cost Usd */
+            cost_usd?: number | string | null;
+            /**
+             * Capture
+             * @default false
+             */
+            capture: boolean;
+            /**
+             * Judging
+             * @default false
+             */
+            judging: boolean;
+            /**
+             * Content Days
+             * @default 7
+             */
+            content_days: number;
+            /**
+             * Metadata Days
+             * @default 30
+             */
+            metadata_days: number;
+            /**
+             * Quota
+             * @default 300
+             */
+            quota: number;
+            /**
+             * Sample Percent
+             * @default 0
+             */
+            sample_percent: number;
+            /**
+             * Error Percent
+             * @default 5
+             */
+            error_percent: number;
+            /**
+             * Min Requests
+             * @default 50
+             */
+            min_requests: number;
+        };
+        /** Settings */
+        "Settings-Output": {
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /** Tool Error Percent */
+            tool_error_percent?: number | null;
+            /** Cost Usd */
+            cost_usd?: string | null;
             /**
              * Capture
              * @default false
@@ -1826,6 +1983,73 @@ export interface operations {
             };
         };
     };
+    derive_v1_projects__project__traces__trace__cases_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project: string;
+                trace: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Derived"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    experiments_v1_projects__project__experiments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_v1_projects__project__experiments_post: {
         parameters: {
             query?: never;
@@ -1972,6 +2196,74 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    results_v1_projects__project__experiments__uid__results_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project: string;
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_v1_projects__project__experiments__uid__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project: string;
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Budget"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2171,7 +2463,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Settings"];
+                    "application/json": components["schemas"]["Settings-Output"];
                 };
             };
             /** @description Validation Error */
@@ -2196,7 +2488,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Settings"];
+                "application/json": components["schemas"]["Settings-Input"];
             };
         };
         responses: {
@@ -2206,7 +2498,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Settings"];
+                    "application/json": components["schemas"]["Settings-Output"];
                 };
             };
             /** @description Validation Error */

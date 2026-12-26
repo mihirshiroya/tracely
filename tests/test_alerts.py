@@ -29,3 +29,56 @@ def test_delivery():
     dispatch(project)
     data = c.get(url).json()
     assert len(data) == 1 and data[0]["status"] == "sent"
+
+
+def test_multi_signal_incidents():
+    from uuid import uuid4
+
+    from psycopg.types.json import Jsonb
+
+    from apps.api.access import scoped
+    from packages.domain.alerts import maintain
+
+    c = login()
+    p = "rules-" + uuid4().hex
+    c.post("/v1/projects/demo/projects", json={"name": p}).raise_for_status()
+    c.put(
+        "/v1/projects/" + p + "/settings",
+        json={
+            "min_requests": 1,
+            "latency_ms": 50,
+            "tool_error_percent": 5,
+            "cost_usd": "0.05",
+        },
+    ).raise_for_status()
+    with scoped(p) as db:
+        for minute in (2, 7):
+            uid = uuid4()
+            db.execute(
+                "insert into trace_registry(trace,started) values(%s,now()-%s*interval '1 minute')",
+                (uid, minute),
+            )
+            root = {
+                "id": str(uid),
+                "kind": "workflow",
+                "status": "success",
+                "duration_ms": 100,
+            }
+            tool = {
+                "id": str(uuid4()),
+                "parent": str(uid),
+                "kind": "tool",
+                "status": "timeout",
+                "fee_usd": "0.1",
+            }
+            for item in (root, tool):
+                db.execute(
+                    "insert into spans(trace,id,data) values(%s,%s,%s)",
+                    (uid, item["id"], Jsonb(item)),
+                )
+        maintain(db)
+        maintain(db)
+        assert db.execute(
+            "select count(*) from incidents where state='open'"
+        ).fetchone() == (3,)
+        assert db.execute("select count(*) from deliveries").fetchone() == (3,)

@@ -64,6 +64,8 @@ def read(project: str, uid: str, request: Request):
         ).fetchone()
         if not row:
             raise HTTPException(404)
+        if row[0].get("source") == "deleted":
+            raise HTTPException(410)
         return row[0]
 
 

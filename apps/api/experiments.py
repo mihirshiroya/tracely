@@ -73,6 +73,8 @@ def create(
             "select jsonb_array_length(manifest->'cases') from snapshots where id=%s",
             (data.snapshot,),
         ).fetchone()
+        if snapshot and snapshot[0] is None:
+            raise HTTPException(410)
         if not snapshot:
             raise HTTPException(404)
         config["evaluator"] = "checks-v1"
@@ -94,7 +96,7 @@ def create(
 
 def lock(db, uid):
     row = db.execute(
-        "select manifest,state,spent,reserved,total from experiments where id=%s for update",
+        "select manifest || jsonb_build_object('budget',coalesce(budget_override::text,manifest->>'budget')),state,spent,reserved,total from experiments where id=%s for update",
         (uid,),
     ).fetchone()
     if not row:
@@ -252,3 +254,58 @@ def cancel(project: str, uid: UUID, request: Request):
         ).fetchone():
             raise HTTPException(409)
     return {"state": "canceled"}
+
+
+@router.get("/v1/projects/{project}/experiments")
+def experiments(project: str, request: Request):
+    access(project, request)
+    with scoped(project) as db:
+        return [
+            row[0]
+            for row in db.execute(
+                """select jsonb_build_object('id',id,'state',state,'created',created,'snapshot',manifest->>'snapshot') from experiments order by created desc limit 100"""
+            )
+        ]
+
+
+@router.get("/v1/projects/{project}/experiments/{uid}/results")
+def results(project: str, uid: UUID, request: Request):
+    access(project, request)
+    with scoped(project) as db:
+        _, state, _, _, _ = lock(db, uid)
+        if state == "invalidated":
+            raise HTTPException(410)
+        return [
+            row[0]
+            for row in db.execute(
+                """select jsonb_build_object('case',case_id,'variant',variant,'repetition',repetition,'score',result)
+        from trials where experiment=%s and result is not null order by (result->>'passed')::boolean,case_id,repetition,variant""",
+                (uid,),
+            )
+        ]
+
+
+class Budget(BaseModel):
+    maximum: Decimal = Field(gt=0, max_digits=24, decimal_places=12)
+
+
+@router.post("/v1/projects/{project}/experiments/{uid}/resume")
+def resume(project: str, uid: UUID, request: Request, approval: Budget):
+    actor = authorize(request, project, "admin")
+    with scoped(project) as db:
+        config, state, spent, reserved, _ = lock(db, uid)
+        if (
+            state not in ("budget_stopped", "canceled")
+            or reserved
+            or approval.maximum < spent + Decimal(config["max_per_trial"])
+        ):
+            raise HTTPException(409)
+        db.execute(
+            "update experiments set budget_override=%s,state='queued' where id=%s",
+            (approval.maximum, uid),
+        )
+        db.execute(
+            "insert into audit(actor,action) values(%s,%s)",
+            (actor, f"approve budget {uid} USD {approval.maximum}"),
+        )
+    return {"state": "queued"}

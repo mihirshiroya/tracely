@@ -3,8 +3,8 @@ from uuid import uuid4
 from tracely.redact import sanitize
 
 from apps.api.access import scoped
-from apps.worker.__main__ import process
 from tests.test_access import login
+from tests.worker_helpers import drain
 
 
 def test_private():
@@ -54,8 +54,7 @@ def test_private():
             b"Example text"
             not in db.execute("select ciphertext from payloads").fetchone()[0]
         )
-    while process(p):
-        pass
+    drain(p)
     url = path + "/spans/" + uid + "/payload?trace=" + uid
     assert viewer.get(url).status_code == 403
     assert c.get(url).json() == {"answer": "Example text"}
@@ -103,8 +102,7 @@ def test_sampling():
     c.post(
         "/v1/ingest/batches", headers={"authorization": "Bearer " + key}, json=batch
     ).raise_for_status()
-    while process(p):
-        pass
+    drain(p)
     with scoped(p) as db:
         db.execute("update spans set created=now()-interval '2 minutes'")
         sample(db, p)

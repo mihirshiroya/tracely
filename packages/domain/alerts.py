@@ -30,8 +30,9 @@ def maintain(db):
     where started>=date_trunc('minute',now())-interval '10 minutes' and started<date_trunc('minute',now())
     and data->>'parent' is null and data->>'status' in ('success','error')
     group by started>=date_trunc('minute',now())-interval '5 minutes'""").fetchall()
+    evaluate_rules(db, minimum)
     row = db.execute(
-        "select state from incidents order by observed desc limit 1"
+        "select state from incidents where signal='error_rate' order by observed desc limit 1"
     ).fetchone()
     state = row[0] if row else "resolved"
     next_state = transition(state, windows, minimum, threshold)
@@ -59,3 +60,81 @@ def enqueue(db, state):
           on conflict do nothing""",
             (state, channel),
         )
+
+
+def evaluate_rules(db, minimum):
+    from decimal import Decimal
+    from math import ceil
+
+    from packages.domain.metrics import reconcile
+
+    limits = db.execute(
+        "select latency_ms,tool_error_percent,cost_usd from settings"
+    ).fetchone()
+    if not limits or all(v is None for v in limits):
+        return
+    cards = db.execute(
+        "select model,id,fresh,cached,output,valid from rate_cards"
+    ).fetchall()
+    windows = [[], []]
+    rows = db.execute("""select r.started, r.started>=date_trunc('minute',now())-interval '5 minutes',root.data,
+        jsonb_agg(s.data) filter (where s.id<>s.trace) from trace_registry r
+        join spans root on r.trace=root.id and root.id=root.trace join spans s on s.trace=r.trace
+        where r.started>=date_trunc('minute',now())-interval '10 minutes' and r.started<date_trunc('minute',now())
+        and root.data->>'status' in ('success','error') group by r.trace,r.started,root.data""")
+    for started, latest, root, children in rows:
+        rates = {k: values for k, *values, valid in cards if started in valid}
+        windows[int(latest)].append(reconcile({**root, "spans": children or []}, rates))
+
+    def observe(window, name):
+        if name == "tool_failures":
+            tools = [
+                s
+                for r in window
+                for s in r["spans"]
+                if s["kind"] == "tool"
+                and s["status"] in ("success", "timeout", "error")
+            ]
+            if len(tools) < minimum:
+                return None
+            return Decimal(sum(t["status"] != "success" for t in tools) * 100) / len(
+                tools
+            )
+        if len(window) < minimum:
+            return None
+        if name == "p95":
+            elapsed = sorted(
+                s["duration_ms"] for s in window if s.get("duration_ms") is not None
+            )
+            return (
+                elapsed[ceil(0.95 * len(elapsed)) - 1]
+                if len(elapsed) >= minimum
+                else None
+            )
+        if any(root["usd"] is None for root in window):
+            return None
+        return sum(Decimal(root["usd"]) for root in window)
+
+    for name, limit in zip(("p95", "tool_failures", "cost"), limits, strict=True):
+        if limit is None:
+            continue
+        values = [observe(window, name) for window in windows]
+        if None in values:
+            continue
+        row = db.execute(
+            "select state from incidents where signal=%s order by observed desc limit 1",
+            (name,),
+        ).fetchone()
+        current = row[0] if row else "resolved"
+        if all(value > limit for value in values):
+            new = "open"
+        elif all(value <= limit for value in values):
+            new = "resolved"
+        else:
+            continue
+        if current != new:
+            db.execute(
+                "insert into incidents(signal,state,observed) values(%s,%s,date_trunc('minute',now())) on conflict do nothing",
+                (name, new),
+            )
+            enqueue(db, name + " " + new)

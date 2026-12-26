@@ -1,11 +1,15 @@
+import { lazy, Suspense } from "react";
+const Trend = lazy(() => import("./Trend"));
 import { project } from "./project";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./main";
 export function Metrics({
   filter,
+  onWindow,
   hours,
 }: {
   hours: number;
+  onWindow: (start: string, end: string) => void;
   filter: (v: string) => void;
 }) {
   const result = useQuery({
@@ -45,9 +49,14 @@ export function Metrics({
           </div>
         );
       })}
+      {result.data?.development?.series && (
+        <Suspense fallback={<p>Loading chart…</p>}>
+          <Trend series={result.data.development.series} onWindow={onWindow} />
+        </Suspense>
+      )}
       <small>
-        Development roots by start time · Fixture pricing · Groundedness not
-        evaluated
+        Development roots by start time · Fixture pricing · Review results are
+        advisory
       </small>
     </>
   );
