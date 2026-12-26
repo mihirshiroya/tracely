@@ -3,7 +3,9 @@ x-python: &python
   working_dir: /src
   volumes: [".:/src:ro"]
   environment:
-    DATABASE_URL: postgresql://postgres:${PG_PASSWORD}@db/tracely_test
+    APP_URL: postgresql://runtime:${APP_PASSWORD}@db/tracely_test
+    KEY_PEPPER: ${KEY_PEPPER}
+    LOCAL_DEMO: "1"
     PYTHONPATH: /src/.venv/lib/python3.12/site-packages
   depends_on:
     db: {condition: service_healthy}

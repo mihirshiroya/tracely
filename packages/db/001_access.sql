@@ -1,0 +1,10 @@
+create table projects(organization_id text not null, id text primary key, unique(organization_id,id));
+insert into projects values ('sandbox','demo'),('other','other');
+create table memberships(subject text, project_id text references projects, role text not null, primary key(subject,project_id));
+insert into memberships select 'dev-'||r,'demo',r from unnest(array['viewer','reviewer','engineer','admin']) r;
+create table sessions(token text primary key,subject text,expires timestamptz default now()+interval '8 hours');
+create table keys(prefix text primary key,digest text,project_id text references projects,scope text,expires timestamptz,revoked boolean default false);
+create table audit(organization_id text default current_setting('app.org'),project_id text,actor text,action text,created timestamptz default now());
+grant select on projects,memberships to runtime;
+grant select,insert,delete on sessions to runtime;
+grant select,insert,update on keys to runtime;

@@ -7,6 +7,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as HTTPError
 
+from apps.api.access import router
+
 app = FastAPI()
 
 
@@ -45,8 +47,11 @@ def live() -> dict[str, str]:
 @app.get("/ready")
 def ready() -> dict[str, str]:
     try:
-        with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=3) as db:
+        with psycopg.connect(os.environ["APP_URL"], connect_timeout=3) as db:
             db.execute("select 1 from demo limit 1")
     except psycopg.Error:
         raise HTTPException(503)
     return {"status": "ready"}
+
+
+app.include_router(router)

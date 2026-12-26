@@ -1,5 +1,9 @@
 -include .env
 export DATABASE_URL = postgresql://postgres:$(PG_PASSWORD)@127.0.0.1:55432/tracely_test
+export APP_PASSWORD
+export APP_URL=postgresql://runtime:$(APP_PASSWORD)@127.0.0.1:55432/tracely_test
+export LOCAL_DEMO=1
+export KEY_PEPPER
 export XDG_CACHE_HOME=$(CURDIR)/.cache
 export XDG_DATA_HOME=$(CURDIR)/.cache/data
 export XDG_STATE_HOME=$(CURDIR)/.cache/state
@@ -8,6 +12,7 @@ export PATH := $(CURDIR)/.venv/bin:$(CURDIR)/apps/web/node_modules/.bin:$(PATH)
 .PHONY: setup migrate seed dev lint test reset-test-db generate spike
 setup:
 	@test -e .env || (umask 077 && echo PG_PASSWORD=$$(openssl rand -hex 24) > .env)
+	@for k in APP_PASSWORD KEY_PEPPER; do grep -q "^$$k=" .env || echo "$$k=$$(openssl rand -hex 32)" >> .env; done
 	uv sync --frozen
 	pnpm install --frozen-lockfile
 	docker compose up -d --wait db
@@ -17,8 +22,8 @@ seed:
 	python -m packages.db.manage seed
 dev:
 	docker compose up -d
-	curl -fsS --retry 12 --retry-connrefused http://localhost:8000/ready
-	curl -fsS --retry 5 --retry-connrefused http://localhost:5173/
+	curl -fsS --retry 12 --retry-all-errors http://localhost:8000/ready
+	curl -fsS --retry 5 --retry-all-errors http://localhost:5173/
 generate:
 	python -c 'import json; from apps.api.main import app; print(json.dumps(app.openapi()))' > .cache/schema.json
 	openapi-typescript .cache/schema.json -o apps/web/src/schema.ts

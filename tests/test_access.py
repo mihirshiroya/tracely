@@ -1,0 +1,37 @@
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from apps.api.access import resolve, scoped
+from apps.api.main import app
+
+
+def login(role="admin"):
+    c = TestClient(
+        app,
+        base_url="https://localhost:5173",
+        headers={"origin": "https://localhost:5173"},
+    )
+    assert c.post("/dev/login/" + role).status_code == 200
+    return c
+
+
+def test_keys():
+    url = "/v1/projects/demo/keys"
+    assert login("viewer").post(url).status_code == 403
+    c = login()
+    assert c.post(url.replace("demo", "other")).status_code == 404
+    key = c.post(url).json()["key"]
+    assert resolve(key) == "demo"
+    assert c.delete(url + "/" + key.split(".")[0]).is_success
+    with pytest.raises(HTTPException):
+        resolve(key)
+
+
+def test_isolation():
+    with scoped("demo") as db:
+        db.execute(
+            "insert into audit(project_id,actor,action) values('demo','test','read')"
+        )
+    with scoped("other") as db:
+        assert not db.execute("select * from audit where actor='test'").fetchall()

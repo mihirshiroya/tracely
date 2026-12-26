@@ -2,7 +2,16 @@
 name="tracely"
 version="0.1.0"
 requires-python=">=3.12,<3.13"
-dependencies=["fastapi","uvicorn","psycopg[binary]","tracely-domain"]
+dependencies=[
+    "fastapi",
+    "uvicorn",
+    "psycopg[binary,pool]",
+    "tracely-domain",
+    "sqlalchemy>=2.1.10",
+    "alembic>=1.20.1",
+    "authlib>=1.10.0",
+    "itsdangerous>=2.2.0",
+]
 
 [tool.uv.workspace]
 members=["packages/domain"]
