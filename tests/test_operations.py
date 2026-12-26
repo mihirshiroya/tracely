@@ -235,3 +235,59 @@ def test_project_dispatch_limits_and_pairs():
     assert row["regression"] and row["output_changed"] and row["latency_delta_ms"] == 1
     assert row["candidate"]["usage"]["input_tokens"] == 12
     assert "_fingerprint" not in str(row)
+
+
+def test_environment_boundary():
+    c = login()
+    root = project(c)
+    name = "stage-" + uuid4().hex
+    data = {"name": name, "environment": "staging"}
+    c.post(root + "/environments", json=data).raise_for_status()
+    assert (
+        c.post(root + "/environments", json={**data, "name": "x" + name}).status_code
+        == 409
+    )
+    stage = "/v1/projects/" + name
+    assert "staging" in c.get(stage + "/metrics").json()
+    assert "development" in c.get(root + "/metrics").json()
+    assert login("viewer").get(stage + "/health").status_code == 404
+    assert c.get(stage + "/health").json()["recent_traces"] == 0
+    assert c.post(stage + "/queue/" + str(uuid4()) + "/replay").status_code == 409
+    assert (
+        c.post(
+            stage + "/environments",
+            json={"name": "y" + name, "environment": "production"},
+        ).status_code
+        == 403
+    )
+    assert any(
+        row["id"] == name and row["group"] == root.split("/")[-1]
+        for row in c.get("/session").json()["projects"]
+    )
+
+
+def test_out_of_order_minutes():
+    c = login()
+    path = project(c)
+    key = c.post(path + "/keys").json()["key"]
+    start = datetime.now(UTC)
+    events = []
+    for minutes in [2, 60, 20]:
+        uid = str(uuid4())
+        events.append(
+            {
+                "id": uid,
+                "trace": uid,
+                "root_start": (start - timedelta(minutes=minutes)).isoformat(),
+                "kind": "workflow",
+                "status": "success",
+            }
+        )
+    c.post(
+        "/v1/ingest/batches",
+        headers={"Authorization": "Bearer " + key},
+        json={"id": str(uuid4()), "events": events},
+    ).raise_for_status()
+    drain(path.split("/")[-1])
+    c.post(path + "/metrics/rebuild").raise_for_status()
+    assert c.get(path + "/metrics").json()["development"]["volume"] == 3

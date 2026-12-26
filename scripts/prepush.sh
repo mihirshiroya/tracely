@@ -25,6 +25,7 @@ make migrate seed dev lint test generate
 cmp apps/web/src/schema.ts "$root/apps/web/src/schema.ts"
 .venv/bin/python -m packages.runner.check fixed
 .venv/bin/python tests/journey.py
+scripts/recovery.sh
 cd "$root"
 test "$sha" = "$(git rev-parse HEAD)"
 test -z "$(git status --porcelain)"

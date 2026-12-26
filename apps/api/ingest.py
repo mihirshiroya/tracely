@@ -12,7 +12,7 @@ from pydantic import AwareDatetime, BaseModel, Field, ValidationError, model_val
 from tracely.redact import sanitize
 
 from apps.api.access import resolve, scoped
-from apps.api.privacy import settings, store_payload
+from apps.api.privacy import settings, store_payloads
 
 router = APIRouter()
 
@@ -123,6 +123,9 @@ def persist(project, batch, digest):
         ):
             return JSONResponse({"error": "quota"}, 429, headers={"Retry-After": "60"})
         accepted = []
+        stamps = {}
+        signatures = {}
+        events = {}
         for index, span in enumerate(batch.events):
             start = span.root_start
             if (
@@ -139,47 +142,82 @@ def persist(project, batch, digest):
                 return JSONResponse(
                     {"error": "invalid_event", "event_index": index}, 422
                 )
-            event = span.model_dump(mode="json")
-            content = sanitize(event.pop("content", None)) if policy.capture else {}
+            stamps.setdefault(span.trace, start or now)
+            key = (span.trace, span.id, span.revision)
             signature = hashlib.sha256(span.model_dump_json().encode()).hexdigest()
-            registered = db.execute(
-                "insert into trace_registry(trace,started) values(%s,%s) on conflict do nothing returning started",
-                (span.trace, start or now),
-            ).fetchone()
-            if not registered and start:
-                previous = db.execute(
-                    "select started from trace_registry where trace=%s", (span.trace,)
-                ).fetchone()[0]
-                if start.astimezone(UTC).date() != previous.astimezone(UTC).date():
-                    db.rollback()
-                    return JSONResponse(
-                        {"error": "root_date_conflict", "event_index": index}, 422
-                    )
-            receipt = db.execute(
-                """insert into event_receipts(trace,id,revision,digest) values(%s,%s,%s,%s)
-            on conflict do nothing returning id""",
-                (span.trace, span.id, span.revision, signature),
-            ).fetchone()
-            if receipt:
-                if content:
-                    db.execute(
-                        "select pg_advisory_xact_lock(hashtext(%s))", (str(span.trace),)
-                    )
-                    if not db.execute(
-                        "select 1 from deletions where trace=%s", (span.trace,)
-                    ).fetchone():
-                        store_payload(db, project, span, content, policy.content_days)
-                        event["captured"] = True
-                db.execute("delete from assessments where trace=%s", (span.trace,))
-                accepted.append(event)
-            elif (
-                db.execute(
-                    "select digest from event_receipts where trace=%s and id=%s and revision=%s",
-                    (span.trace, span.id, span.revision),
-                ).fetchone()[0]
-                != signature
-            ):
+            if signatures.setdefault(key, signature) != signature:
                 raise HTTPException(409)
+            events[key] = span
+        traces = sorted(stamps)
+        db.execute(
+            "select pg_advisory_xact_lock(hashtext(t::text)) from unnest(%s::uuid[]) t order by t",
+            (traces,),
+        )
+        db.execute(
+            """insert into trace_registry(trace,started) select * from unnest(%s::uuid[],%s::timestamptz[])
+        on conflict do nothing""",
+            (traces, [stamps[t] for t in traces]),
+        )
+        actual = dict(
+            db.execute(
+                "select trace,started from trace_registry where trace=any(%s)",
+                (traces,),
+            ).fetchall()
+        )
+        for index, span in enumerate(batch.events):
+            if (
+                span.root_start
+                and span.root_start.astimezone(UTC).date()
+                != actual[span.trace].astimezone(UTC).date()
+            ):
+                db.rollback()
+                return JSONResponse(
+                    {"error": "root_date_conflict", "event_index": index}, 422
+                )
+        identifiers, ids, revisions = zip(*events, strict=True)
+        inserted = set(
+            db.execute(
+                """insert into event_receipts(trace,id,revision,digest)
+        select * from unnest(%s::uuid[],%s::uuid[],%s::int[],%s::text[])
+        on conflict do nothing returning trace,id,revision""",
+                (
+                    list(identifiers),
+                    list(ids),
+                    list(revisions),
+                    list(signatures.values()),
+                ),
+            ).fetchall()
+        )
+        if len(inserted) != len(events):
+            for trace, uid, revision, saved in db.execute(
+                """select trace,id,revision,digest from event_receipts
+            join unnest(%s::uuid[],%s::uuid[],%s::int[]) as input(trace,id,revision) using(trace,id,revision)""",
+                (list(identifiers), list(ids), list(revisions)),
+            ):
+                if signatures[(trace, uid, revision)] != saved:
+                    raise HTTPException(409)
+        deleted = {
+            r[0]
+            for r in db.execute(
+                "select trace from deletions where trace=any(%s)", (traces,)
+            )
+        }
+        payloads = []
+        for key, span in events.items():
+            if key not in inserted or span.trace in deleted:
+                continue
+            event = span.model_dump(mode="json", exclude={"content"})
+            if policy.capture and (content := sanitize(span.content)):
+                payloads.append((span, content))
+                event["captured"] = True
+            accepted.append(event)
+        if payloads:
+            store_payloads(db, project, payloads, policy.content_days)
+        if inserted:
+            db.execute(
+                "delete from assessments where trace=any(%s)",
+                (list({k[0] for k in inserted}),),
+            )
         row = db.execute(
             "insert into jobs(batch,digest,body) values(%s,%s,%s) returning receipt",
             (batch.id, digest, Jsonb(accepted) if accepted else None),

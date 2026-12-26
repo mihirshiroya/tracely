@@ -19,3 +19,4 @@ jobs:
       - run: .venv/bin/python -m packages.runner.check fixed
       - run: .venv/bin/playwright install --with-deps chromium
       - run: .venv/bin/python tests/journey.py
+      - run: scripts/recovery.sh

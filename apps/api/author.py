@@ -179,7 +179,10 @@ def promote(
             "select config from publication_rules where label=%s for share", (label,)
         ).fetchone()
         if rule:
-            authorize(request, project, "admin")
+            if not db.execute(
+                "select 1 from memberships where subject=%s and role='admin'", (actor,)
+            ).fetchone():
+                raise HTTPException(403)
             trigger = uuid5(
                 NAMESPACE_URL,
                 f"tracely/{project}/{label}/{previous + 1}/{data.snapshot}",

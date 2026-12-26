@@ -20,6 +20,7 @@ def submit():
                 "status": "success",
                 "duration_ms": 510,
                 "secret": "canary",
+                "content": {"answer": "canary"},
             }
         ],
     }
@@ -51,9 +52,53 @@ def test_worker():
     uid = submit()
     drain("demo")
     with scoped("demo") as db:
+        assert "canary" not in str(
+            db.execute("select data from spans where trace=%s", (uid,)).fetchall()
+        )
+    with scoped("demo") as db:
         assert db.execute(
             "select count(*) from spans where trace=%s", (uid,)
         ).fetchone() == (1,)
         assert db.execute(
             "select body from jobs where batch=%s", (uid,)
         ).fetchone() == (None,)
+
+
+def test_duplicate_events_and_replay():
+    from tests.worker_helpers import drain
+
+    c = login()
+    project = "replay-" + uuid4().hex
+    c.post("/v1/projects/demo/projects", json={"name": project}).raise_for_status()
+    path = "/v1/projects/" + project
+    key = c.post(path + "/keys").json()["key"]
+    uid = str(uuid4())
+    event = {
+        "id": uid,
+        "trace": uid,
+        "kind": "workflow",
+        "status": "success",
+        "content": {"answer": "private"},
+    }
+
+    def publish(events):
+        return c.post(
+            "/v1/ingest/batches",
+            headers={"authorization": "Bearer " + key},
+            json={"id": str(uuid4()), "events": events},
+        )
+
+    assert publish([event, {**event, "status": "error"}]).status_code == 409
+    assert publish([event, event]).status_code == 202
+    drain(project)
+    failed = str(uuid4())
+    with scoped(project) as db:
+        assert db.execute("select count(*) from spans").fetchone()[0] == 1
+        db.execute(
+            "insert into jobs(batch,body,attempts,digest) values(%s,'[]',5,'fixture')",
+            (failed,),
+        )
+    assert c.get(path + "/health").json()["dead_letters"] == [failed]
+    c.post(path + "/queue/" + failed + "/replay").raise_for_status()
+    drain(project)
+    assert not c.get(path + "/health").json()["dead_letters"]

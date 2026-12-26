@@ -80,16 +80,21 @@ def cipher():
     return AESGCM(bytes.fromhex(os.environ["CONTENT_KEY"]))
 
 
-def store_payload(db, project, span, content, days):
-    aad = f"{project}/{span.trace}/{span.id}/{span.revision}".encode()
-    nonce = os.urandom(12)
-    encrypted = nonce + cipher().encrypt(nonce, json.dumps(content).encode(), aad)
-    db.execute(
-        """insert into payloads(trace,span,revision,ciphertext,expires) values(%s,%s,%s,%s,now()+%s*interval '1 day')
-    on conflict(project_id,trace,span) do update set ciphertext=excluded.ciphertext,revision=excluded.revision,expires=excluded.expires
-    where payloads.revision<excluded.revision""",
-        (span.trace, span.id, span.revision, encrypted, days),
-    )
+def store_payloads(db, project, payloads, days):
+    encryption = cipher()
+    params = []
+    for span, content in payloads:
+        aad = f"{project}/{span.trace}/{span.id}/{span.revision}".encode()
+        nonce = os.urandom(12)
+        encrypted = nonce + encryption.encrypt(nonce, json.dumps(content).encode(), aad)
+        params.append((span.trace, span.id, span.revision, encrypted, days))
+    with db.cursor() as cur:
+        cur.executemany(
+            """insert into payloads(trace,span,revision,ciphertext,expires) values(%s,%s,%s,%s,now()+%s*interval '1 day')
+        on conflict(project_id,trace,span) do update set ciphertext=excluded.ciphertext,revision=excluded.revision,expires=excluded.expires
+        where payloads.revision<excluded.revision""",
+            params,
+        )
 
 
 @router.get("/spans/{span}/payload")

@@ -101,11 +101,22 @@ def who(request: Request):
         invitations = db.execute(
             "select * from pending_invites(%s)", (token,)
         ).fetchall()
-        projects = db.execute("select * from user_projects(%s)", (token,)).fetchall()
+        projects = db.execute(
+            """select u.id,u.organization_id,u.role,p.environment,coalesce(p.parent_project,p.id)
+        from user_projects(%s) u join projects p on p.id=u.id order by u.id""",
+            (token,),
+        ).fetchall()
     managed = bool(os.getenv("OIDC_ISSUER"))
     return {
         "projects": [
-            {"id": p, "organization": org, "role": role} for p, org, role in projects
+            {
+                "id": p,
+                "organization": org,
+                "role": role,
+                "environment": env,
+                "group": group,
+            }
+            for p, org, role, env, group in projects
         ],
         "managed": managed,
         "subject": actor[0] if actor else None,
@@ -244,3 +255,22 @@ def change_member(project: str, request: Request, data: MemberChange):
             (actor, f"member {data.action} {data.subject}"),
         )
     return {"updated": True}
+
+
+class Environment(NewProject):
+    environment: Literal["staging", "production"]
+
+
+@router.post("/v1/projects/{project}/environments")
+def provision(project: str, request: Request, data: Environment):
+    authorize(request, project, "admin")
+    try:
+        with connect() as db:
+            if not db.execute(
+                "select provision_environment(%s,%s,%s,%s)",
+                (digest(request.cookies["sid"]), project, data.name, data.environment),
+            ).fetchone()[0]:
+                raise HTTPException(403)
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(409) from exc
+    return {"id": data.name, "environment": data.environment}

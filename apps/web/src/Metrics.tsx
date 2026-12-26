@@ -22,10 +22,12 @@ export function Metrics({
       ),
     refetchInterval: 15000,
   });
+  const environment =
+    Object.keys(result.data ?? {}).find((k) => k !== "demo") ?? "development";
   if (result.isError) return <p role="alert">Metrics unavailable</p>;
   return (
     <>
-      {["demo", "development"].map((scope) => {
+      {["demo", environment].map((scope) => {
         const m = result.data?.[scope];
         if (!m) return null;
         return (
@@ -49,13 +51,17 @@ export function Metrics({
           </div>
         );
       })}
-      {result.data?.development?.series && (
+      {result.data?.[environment]?.series && (
         <Suspense fallback={<p>Loading chart…</p>}>
-          <Trend series={result.data.development.series} onWindow={onWindow} />
+          <Trend
+            environment={environment}
+            series={result.data[environment].series}
+            onWindow={onWindow}
+          />
         </Suspense>
       )}
       <small>
-        Development roots by start time · Fixture pricing · Review results are
+        {environment} roots by start time · Effective rates · Review results are
         advisory
       </small>
     </>

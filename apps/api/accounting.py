@@ -75,19 +75,42 @@ def rebuild(project: str, request: Request):
 def observations(db, start, end, limit=None):
     # Lock dirty buckets before reading source rows. Concurrent writers mark
     # them dirty again after commit, so a late span cannot be lost.
-    buckets = dict(
-        db.execute(
-            """select bucket,observations from minute_metrics where bucket>=date_trunc('minute',%s::timestamptz)
-    and bucket<%s and (%s or observations is null) order by bucket limit %s for update""",
-            (start, end, limit is None, limit),
-        ).fetchall()
-    )
-    dirty = [b for b, rows in buckets.items() if rows is None]
+    # A single snapshot supplies clean buckets. Recheck any dirty ones
+    # under lock, so concurrent dashboard requests can reuse a rebuild.
+    buckets = {}
+    if limit is None:
+        buckets = dict(
+            db.execute(
+                """select bucket,observations from minute_metrics
+        where bucket>=date_trunc('minute',%s::timestamptz) and bucket<%s""",
+                (start, end),
+            ).fetchall()
+        )
+        pending = [b for b, v in buckets.items() if v is None]
+        if pending:
+            buckets.update(
+                db.execute(
+                    """select bucket,observations from minute_metrics
+            where bucket=any(%s) order by bucket for update""",
+                    (pending,),
+                ).fetchall()
+            )
+    else:
+        buckets = dict(
+            db.execute(
+                """select bucket,observations from minute_metrics where bucket>=date_trunc('minute',%s::timestamptz)
+        and bucket<%s and observations is null order by bucket limit %s for update skip locked""",
+                (start, end, limit),
+            ).fetchall()
+        )
+    dirty = sorted(b for b, rows in buckets.items() if rows is None)
     if dirty:
         cards = rate_history(db)
         grouped: dict = {b: [] for b in dirty}
-        for stamp, root, children in db.execute(
-            """select r.started,root.data,jsonb_agg(s.data) filter(where s.id<>s.trace)
+        for stamp, root, children, failures in db.execute(
+            """select r.started,root.data,jsonb_agg(s.data) filter(where s.id<>s.trace and (s.data->>'kind'='llm' or s.data->>'usage' is not null
+        or s.data->>'reported_usd' is not null or s.data->>'fee_usd' is not null)),
+        count(*) filter(where s.id<>s.trace and s.data->>'kind'='tool' and s.data->>'status' in ('error','timeout'))
         from trace_registry r join spans root on root.trace=r.trace and root.id=r.trace join spans s on s.trace=r.trace
         where r.started>=%s and r.started<%s and date_trunc('minute',r.started)=any(%s)
         group by r.started,r.trace,root.data""",
@@ -100,10 +123,7 @@ def observations(db, start, end, limit=None):
                     "status": row["status"],
                     "duration_ms": row.get("duration_ms"),
                     "usd": row["usd"],
-                    "tool_failures": sum(
-                        s["kind"] == "tool" and s["status"] in ("error", "timeout")
-                        for s in row["spans"]
-                    ),
+                    "tool_failures": failures,
                 }
             )
         buckets.update(grouped)

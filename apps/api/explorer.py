@@ -15,6 +15,7 @@ def traces(project, start, end, target=None, limit=None, before=None, cursor=Non
     before = before or end
     cursor = cursor or UUID(int=0)
     with scoped(project) as db:
+        env = environment(db)
         result = []
         if project == "demo" and first and not target:
             data = db.execute(
@@ -59,7 +60,7 @@ def traces(project, start, end, target=None, limit=None, before=None, cursor=Non
                 reconcile(
                     {
                         **root,
-                        "traffic": "development",
+                        "traffic": env,
                         "started": started,
                         "spans": children or [],
                     },
@@ -128,7 +129,10 @@ def metrics(
     start, end = window(start, end)
     rows = traces(project, start, end, limit=0) if project == "demo" else []
     with scoped(project) as db:
+        env = environment(db)
         all_rows = minute_rows(db, start - (end - start), end)
+    for row in all_rows:
+        row["traffic"] = env
     rows.extend(r for r in all_rows if r["started"] >= start)
     previous = [r for r in all_rows if r["started"] < start]
     series = []
@@ -136,20 +140,18 @@ def metrics(
         left = start + (end - start) * i / 12
         right = start + (end - start) * (i + 1) / 12
         observations = [
-            r
-            for r in rows
-            if r["traffic"] == "development" and left <= r["started"] < right
+            r for r in rows if r["traffic"] == env and left <= r["started"] < right
         ]
         series.append({"start": left, "end": right, **summarize(observations)})
     return {
         scope: {
-            "series": series if scope == "development" else [],
+            "series": series if scope == env else [],
             **summarize([r for r in rows if r["traffic"] == scope]),
             "previous": summarize([r for r in previous if r["traffic"] == scope])
             if scope != "demo"
             else None,
         }
-        for scope in ("demo", "development")
+        for scope in ("demo", env)
     }
 
 
@@ -217,3 +219,9 @@ def delete(project: str, uid: UUID, request: Request):
         db.execute("delete from payloads where trace=%s", (uid,))
         db.execute("insert into deletions(trace) values(%s)", (uid,))
         db.execute("insert into audit(actor,action) values(%s,'delete')", (actor,))
+
+
+def environment(db):
+    return db.execute(
+        "select environment from projects where id=current_setting('app.project')"
+    ).fetchone()[0]

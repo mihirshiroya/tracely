@@ -100,3 +100,9 @@ For the OpenAI Chat Completions or Anthropic Messages adapter, configure provide
 Privacy, limits and access supports optional concurrent, rolling one-minute and UTC daily limits across runs. Daily spend uses claim time and counts open reservations from every day. The runner returns waiting when limits block dispatch. Poll again later. JSONL imports accept tags and recorded tool fixtures. Compare paired results shows regressions first, with tag filtering and a JSON download. A keyed fingerprint lets the service detect differences without retaining raw outputs. Pass the snapshot returned by PromptResolver.render as prompt_snapshot and the workflow commit as release_sha to Monitor.span.
 
 The optional customer-side `packages.runner.rubric.assess` sends answer and numbered evidence to a tool-free model. It validates claim and source excerpts and allows one repair within its separate budget. Exact quotes establish provenance only. Review semantic judgments with a human. The server's automatic sampler remains local and deterministic. Both external adapters are tested against HTTP fixtures.
+
+### Environments and operations
+
+Create staging or production under a development project. Each environment is a separately authorized project ID with distinct API keys, memberships, settings and data. Only provisioned memberships appear in the switcher. A production label on a prompt and a production environment are independent choices. Creating an environment does not deploy infrastructure.
+
+The administration panel shows queue health, outstanding reservations, time to first retained trace for new projects and recent adoption. A failed batch can be replayed after diagnosis. See [the runbook](infra/runbook.md) for upgrade, recovery and synthetic performance drills. Stop old writers and run migrations before starting the updated API and workers.

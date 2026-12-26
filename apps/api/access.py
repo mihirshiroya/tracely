@@ -3,17 +3,42 @@ import hmac
 import os
 import secrets
 from contextlib import contextmanager
+from threading import Lock
 from typing import Literal
 
-import psycopg
 from fastapi import APIRouter, HTTPException, Request, Response
+from psycopg_pool import ConnectionPool
+
+from packages.domain.roles import permits, roles
 
 router = APIRouter()
-roles = ["viewer", "reviewer", "engineer", "admin"]
+
+
+_pool: ConnectionPool | None = None
+_pool_lock = Lock()
 
 
 def connect():
-    return psycopg.connect(os.environ["APP_URL"])
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            _pool = ConnectionPool(
+                os.environ["APP_URL"],
+                min_size=1,
+                max_size=16,
+                timeout=10,
+                open=True,
+                kwargs={"connect_timeout": 3},
+            )
+        return _pool.connection()
+
+
+def close_pool():
+    global _pool
+    with _pool_lock:
+        if _pool is not None:
+            _pool.close()
+            _pool = None
 
 
 @contextmanager
@@ -86,7 +111,7 @@ def authorize(request, project, minimum="viewer"):
         ).fetchone()
         if not row or (os.getenv("OIDC_ISSUER") and not row[0].startswith("oidc:")):
             raise HTTPException(404)
-        if roles.index(row[1]) < roles.index(minimum):
+        if not permits(row[1], minimum):
             raise HTTPException(403)
         return row[0]
 

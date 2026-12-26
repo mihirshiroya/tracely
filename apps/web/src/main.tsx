@@ -70,7 +70,13 @@ type Session = {
   invitations: [string, string][];
   managed: boolean;
   local: boolean;
-  projects: { id: string; organization: string; role: string }[];
+  projects: {
+    id: string;
+    organization: string;
+    role: string;
+    environment: string;
+    group: string;
+  }[];
 };
 const duration = (n: number | null) => (n === null ? "Unknown" : n + " ms");
 function App() {
@@ -112,7 +118,7 @@ function App() {
   const filter = params.get("q") || "";
   const rows = (data.data || []).filter(
     (t) =>
-      (!slice || t.traffic === "development") &&
+      (!slice || t.traffic !== "demo") &&
       JSON.stringify(t).toLowerCase().includes(filter.toLowerCase()) &&
       (!params.has("errors") ||
         [t, ...t.spans].some((s) => ["timeout", "error"].includes(s.status))),
@@ -140,7 +146,24 @@ function App() {
     <>
       <header>
         <strong>◈ Tracely</strong>
-        {active && <span>{active.organization}</span>}
+        {active && (
+          <>
+            <span>{active.organization}</span>
+            <select
+              aria-label="Environment"
+              value={active.id}
+              onChange={(e) => switchProject(e.target.value)}
+            >
+              {account.data?.projects
+                .filter((p) => p.group === active.group)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.environment}
+                  </option>
+                ))}
+            </select>
+          </>
+        )}
         {!!account.data?.projects.length && (
           <select
             aria-label="Project"
@@ -154,7 +177,7 @@ function App() {
             )}
             {account.data.projects.map((p) => (
               <option value={p.id} key={p.id}>
-                {p.id}
+                {p.group} · {p.environment}
               </option>
             ))}
           </select>
@@ -241,6 +264,41 @@ function App() {
                   </label>
                   <button>Create and switch</button>
                 </form>
+                {active?.environment === "development" && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      api(
+                        project + "/environments",
+                        "POST",
+                        Object.fromEntries(new FormData(e.currentTarget)),
+                      )
+                        .then((p) => switchProject(p.id))
+                        .catch((e) => fail(String(e)));
+                    }}
+                  >
+                    <p>
+                      Each environment has separate keys, membership, traces and
+                      settings.
+                    </p>
+                    <label>
+                      Environment ID
+                      <input
+                        name="name"
+                        required
+                        pattern="[a-z][a-z0-9\-]{2,48}"
+                      />
+                    </label>
+                    <label>
+                      New environment
+                      <select name="environment">
+                        <option>staging</option>
+                        <option>production</option>
+                      </select>
+                    </label>
+                    <button>Provision environment</button>
+                  </form>
+                )}
               </details>
             )}
             <label>
@@ -294,7 +352,7 @@ function App() {
             {role === "admin" && (
               <details id="sdk">
                 <summary>Connect Python SDK</summary>
-                <p>Development · expires in 30 days</p>
+                <p>{active?.environment} · expires in 30 days</p>
                 <select
                   aria-label="Key scope"
                   value={scope}
@@ -417,7 +475,7 @@ function App() {
                       · {trace.priced}/{trace.billable} priced
                     </p>
                   )}
-                  {trace.traffic === "development" && role === "admin" && (
+                  {trace.traffic !== "demo" && role === "admin" && (
                     <button
                       onClick={async () => {
                         if (confirm("Permanently delete this trace?")) {
@@ -442,7 +500,7 @@ function App() {
                   {trace.captured && role !== "viewer" && (
                     <Payload key={trace.id} trace={trace.id} span={trace.id} />
                   )}
-                  {trace.traffic === "development" &&
+                  {trace.traffic !== "demo" &&
                     ["engineer", "admin"].includes(role) && (
                       <TraceCase key={trace.id} trace={trace.id} />
                     )}

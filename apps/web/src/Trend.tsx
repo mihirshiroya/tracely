@@ -6,9 +6,11 @@ import { SVGRenderer } from "echarts/renderers";
 use([BarChart, GridComponent, TooltipComponent, SVGRenderer]);
 type Bucket = { start: string; end: string; volume: number };
 export default function Trend({
+  environment,
   series,
   onWindow,
 }: {
+  environment: string;
   series: Bucket[];
   onWindow: (start: string, end: string) => void;
 }) {
@@ -49,7 +51,9 @@ export default function Trend({
   }, [series]);
   return (
     <section>
-      <h2>Development volume · UTC</h2>
+      <h2>
+        {environment[0].toUpperCase() + environment.slice(1)} volume · UTC
+      </h2>
       <div ref={ref} aria-hidden="true" style={{ height: 158 }} />
       <details>
         <summary>Filter by interval</summary>

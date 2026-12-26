@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as HTTPError
 
-from apps.api.access import router
+from apps.api.access import close_pool, router
 from apps.api.accounting import router as accounting
 from apps.api.author import router as author
 from apps.api.experiments import router as experiments
@@ -16,6 +16,7 @@ from apps.api.identity import router as auth
 from apps.api.ingest import router as ingest_router
 from apps.api.lab import router as lab
 from apps.api.privacy import router as privacy
+from apps.api.telemetry import router as telemetry
 from packages.db.session import engine, transaction
 
 
@@ -26,12 +27,14 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        close_pool()
         await database.dispose()
         del app.state.database
 
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(accounting)
+app.include_router(telemetry)
 
 
 def failure(request: Request, status: int):

@@ -27,18 +27,34 @@ def process(project):
         ).fetchone()
         if not row:
             return False
-        for event in sorted(row[0], key=lambda x: (x["trace"], x["id"])):
-            db.execute("select pg_advisory_xact_lock(hashtext(%s))", (event["trace"],))
-            if db.execute(
-                "select 1 from deletions where trace=%s", (event["trace"],)
-            ).fetchone():
-                continue
-            db.execute(
+        events = sorted(row[0], key=lambda x: (x["trace"], x["id"]))
+        traces = sorted({e["trace"] for e in events})
+        db.execute(
+            "select pg_advisory_xact_lock(hashtext(t)) from unnest(%s::text[]) t order by t",
+            (traces,),
+        )
+        deleted = {
+            str(r[0])
+            for r in db.execute(
+                "select trace from deletions where trace=any(%s::uuid[])", (traces,)
+            )
+        }
+        with db.cursor() as cur:
+            cur.executemany(
                 """insert into spans(trace,id,revision,data,root_day)
             select trace,%s,%s,%s,(started at time zone 'UTC')::date from trace_registry where trace=%s
             on conflict(project_id,root_day,trace,id) do update set revision=excluded.revision,data=excluded.data
             where spans.revision<excluded.revision and (spans.data->>'status'='running' or excluded.data->>'status'<>'running')""",
-                (event["id"], event["revision"], Jsonb(event), event["trace"]),
+                [
+                    (
+                        e["id"],
+                        e["revision"],
+                        Jsonb({k: v for k, v in e.items() if k != "content"}),
+                        e["trace"],
+                    )
+                    for e in events
+                    if e["trace"] not in deleted
+                ],
             )
         db.execute(
             "update jobs set body=null,lease=null where batch=%s and lease=%s", job
@@ -76,6 +92,6 @@ if __name__ == "__main__":
             if maintenance:
                 last = time.monotonic()
             if not busy:
-                time.sleep(0.5)
+                time.sleep(0.1)
         except psycopg.Error:
             time.sleep(random.uniform(1, 3))

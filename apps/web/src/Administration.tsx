@@ -25,12 +25,13 @@ export function Administration() {
     queryKey: ["administration", project],
     refetchInterval: 30000,
     queryFn: async () => {
-      const [members, rates, reservations, rules] = await Promise.all(
-        ["members", "rates", "reservations", "publication-rules"].map((p) =>
-          api(project + "/" + p),
+      const [members, rates, reservations, rules, health] = await Promise.all(
+        ["members", "rates", "reservations", "publication-rules", "health"].map(
+          (p) => api(project + "/" + p),
         ),
       );
       return {
+        health,
         members: members as Member[],
         rates: rates as Rate[],
         reservations: reservations as Reservation[],
@@ -63,6 +64,31 @@ export function Administration() {
     );
   return (
     <>
+      <details>
+        <summary>Service health and adoption</summary>
+        <p>
+          Past seven days · {data.health.recent_traces} traces ·{" "}
+          {data.health.weekly_comparisons} comparisons ·{" "}
+          {data.health.infrastructure_errors} runner errors
+        </p>
+        <p>
+          Time to first trace in seconds ·{" "}
+          {data.health.first_trace_seconds ?? "Unavailable"}
+        </p>
+        <p>
+          Open USD reservations {data.health.runner_reservations} ·{" "}
+          {data.health.unscored} unscored assessments ·{" "}
+          {data.health.failed_deliveries} failed notifications
+        </p>
+        {data.health.dead_letters.map((id: string) => (
+          <p key={id}>
+            Batch {id}{" "}
+            <button onClick={() => change("queue/" + id + "/replay")}>
+              Replay failed batch
+            </button>
+          </p>
+        ))}
+      </details>
       <details>
         <summary>Members and organizations</summary>
         {data.members.map((m) => (
