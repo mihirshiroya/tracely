@@ -17,3 +17,5 @@ jobs:
       - run: make setup && make migrate seed dev lint test generate
       - run: git diff --exit-code -- apps/web/src/schema.ts
       - run: .venv/bin/python -m packages.runner.check fixed
+      - run: .venv/bin/playwright install --with-deps chromium
+      - run: .venv/bin/python tests/journey.py

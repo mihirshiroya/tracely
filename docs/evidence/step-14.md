@@ -1,0 +1,1 @@
+Verified non-root API, loopback ports, repeat setup and Chromium refund journey. No staging, managed secrets, disaster recovery, accessibility signoff or production load qualification. See infra/runbook.md.

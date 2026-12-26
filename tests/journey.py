@@ -1,0 +1,24 @@
+import shutil
+
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path=shutil.which("chromium"))
+    page = b.new_page()
+    page.set_default_timeout(8000)
+    page.goto("http://localhost:5173")
+    page.get_by_text("Enter as admin").click()
+    page.get_by_text("Errors & timeouts").click()
+    page.locator("summary").filter(has_text="order").first.click()
+    assert page.get_by_text("tool · Started", exact=False).first.is_visible()
+    page.get_by_text("unsupported claim", exact=False).click()
+    page.get_by_text("confirm", exact=True).click()
+    page.get_by_text("Saved · confirm").wait_for()
+    page.get_by_text("Save as a release test").click()
+    page.get_by_role("checkbox").check()
+    page.get_by_text("Freeze snapshot").click()
+    for variant, result in [("broken", "fail"), ("fixed", "pass")]:
+        page.get_by_text(f"Run {variant} candidate").click()
+        page.get_by_text(f"Gate · {result}").wait_for()
+    print("Verified timeout, review, snapshot, failed regression and passing fix")
+    b.close()

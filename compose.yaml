@@ -1,7 +1,11 @@
 x-python: &python
+  user: "${APP_UID:-1000}:${APP_GID:-1000}"
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
   image: python:3.12.14-slim
   working_dir: /src
-  volumes: [".:/src:ro"]
+  volumes: ["./apps:/src/apps:ro","./packages:/src/packages:ro","./tests/fixtures:/src/tests/fixtures:ro","./.venv:/src/.venv:ro"]
   environment:
     APP_URL: postgresql://runtime:${APP_PASSWORD}@db/tracely_test
     KEY_PEPPER: ${KEY_PEPPER}
@@ -29,12 +33,15 @@ services:
     <<: *python
     command: python -m apps.worker
   provider:
+    environment: {PYTHONPATH: /src/.venv/lib/python3.12/site-packages}
     <<: *python
     command: python -m uvicorn apps.provider:provider --host 0.0.0.0 --no-access-log
   web:
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    cap_drop: [ALL]
     image: node:24.22.3-slim
     working_dir: /src/apps/web
-    volumes: [".:/src:ro"]
+    volumes: ["./apps/web:/src/apps/web:ro","./node_modules:/src/node_modules:ro","./pnpm-workspace.yaml:/src/pnpm-workspace.yaml:ro"]
     command: node node_modules/vite/bin/vite.js --host 0.0.0.0 --configLoader runner
     ports: ["127.0.0.1:5173:5173"]
 volumes:

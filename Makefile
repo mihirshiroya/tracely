@@ -1,4 +1,6 @@
 -include .env
+export APP_UID=$(shell id -u)
+export APP_GID=$(shell id -g)
 export DATABASE_URL = postgresql://postgres:$(PG_PASSWORD)@127.0.0.1:55432/tracely_test
 export APP_PASSWORD
 export APP_URL=postgresql://runtime:$(APP_PASSWORD)@127.0.0.1:55432/tracely_test
