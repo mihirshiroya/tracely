@@ -10,6 +10,7 @@ from starlette.exceptions import HTTPException as HTTPError
 from apps.api.access import router
 from apps.api.explorer import router as explorer
 from apps.api.ingest import router as ingest_router
+from apps.api.lab import router as lab
 
 app = FastAPI()
 
@@ -59,3 +60,4 @@ def ready() -> dict[str, str]:
 app.include_router(router)
 app.include_router(ingest_router)
 app.include_router(explorer)
+app.include_router(lab)

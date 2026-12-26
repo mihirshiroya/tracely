@@ -1,3 +1,4 @@
+import { Lab } from "./Lab";
 import { Metrics } from "./Metrics";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -181,6 +182,8 @@ function App() {
                   <small>WORKFLOW · {trace.status}</small>
                   <h2>{trace.name}</h2>
                   <code>{trace.id}</code>
+                  {trace.id === "refund" &&
+                    ["engineer", "admin"].includes(role) && <Lab />}
                   <h3>Waterfall · {duration(trace.duration_ms)}</h3>
                   {trace.spans.map((s, i) => (
                     <details key={i}>

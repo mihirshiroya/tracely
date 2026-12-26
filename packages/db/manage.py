@@ -15,6 +15,7 @@ with psycopg.connect(os.environ["DATABASE_URL"]) as db:
                 "create table if not exists demo(name text primary key,payload jsonb not null)"
             )
             migrate(db)
+            db.execute("revoke update,delete on snapshots from runtime")
         case "seed":
             db.execute(
                 "insert into demo values('refund',%s) on conflict(name) do update set payload=excluded.payload",
